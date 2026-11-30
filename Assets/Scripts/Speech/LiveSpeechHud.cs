@@ -37,6 +37,9 @@ public sealed class LiveSpeechHud : MonoBehaviour
         label.fontSize = 24; label.enableWordWrapping = true; label.richText = false; label.raycastTarget = false;
         label.overflowMode = TextOverflowModes.Ellipsis;
         Refresh();
+
+        // Hide the floating speech window while keeping transcription running.
+        panel.SetActive(false);
     }
     private void Update()
     {
