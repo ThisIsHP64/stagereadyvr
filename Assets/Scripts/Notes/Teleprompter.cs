@@ -184,7 +184,7 @@ namespace StageReadyVR.Notes
                     scriptText.text = error;
                     return;
                 }
-                LayOut(NotesText.Normalize(text).Trim());
+                LayOut(NotesText.Normalize(text).Trim(), store);
             }
             finally
             {
@@ -198,7 +198,7 @@ namespace StageReadyVR.Notes
             return notes != null && notes.kind == ImportKind.Script && !notes.IsPdf && display == ScriptDisplay.Teleprompter;
         }
 
-        void LayOut(string text)
+        void LayOut(string text, ImportStore store)
         {
             scriptText.text = text;
             scriptText.ForceMeshUpdate(true, true);

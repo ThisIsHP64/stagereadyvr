@@ -112,6 +112,7 @@ namespace StageReadyVR.Feedback
                     barScoreLabels[i].text = missing ? "N/A" : Mathf.RoundToInt(vals[i]).ToString();
             }
 
+            TranscriptScoreBars.Prepare(this, barFills);
             if (summaryText != null) summaryText.text = BuildSummary(report);
 
             // Coaching starts in a loading state; FeedbackController fills it in
@@ -145,6 +146,7 @@ namespace StageReadyVR.Feedback
             }
 
             if (coachingStatus != null) coachingStatus.gameObject.SetActive(false);
+            TranscriptScoreBars.UpdateFromCoaching(this, fb.summary);
 
             // Summary as a short neutral paragraph.
             if (strengthsText != null)
