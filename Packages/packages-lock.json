@@ -225,6 +225,13 @@
         "com.unity.xr.core-utils": "2.3.0"
       }
     },
+    "com.whinarn.unitymeshsimplifier": {
+      "version": "https://github.com/Whinarn/UnityMeshSimplifier.git#v3.1.1",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "53fdb3122645bcd3ad2c258235200dff3dfbaa9b"
+    },
     "com.unity.modules.ai": {
       "version": "1.0.0",
       "depth": 0,

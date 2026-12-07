@@ -35,15 +35,20 @@ public class AudienceManager : MonoBehaviour
     [Tooltip("If true, auto-find pre-placed NPCs by tag at Start (manual rooms)")]
     public bool autoFindPrePlaced = true;
 
+    [Tooltip("Reduced meshes for the listeners; the full detail characters are too heavy for the headset in numbers")]
+    public AudienceMeshLibrary meshLibrary;
+
     // NPCs already configured, so we never double-initialize.
     private readonly HashSet<Animator> configured = new HashSet<Animator>();
 
     void Awake()
     {
-        int savedMode = PlayerPrefs.GetInt("AudienceMode", 0);
-        if (savedMode == 0) audienceMode = AudienceMode.Supportive;
-        else if (savedMode == 1) audienceMode = AudienceMode.Mixed;
-        else if (savedMode == 2) audienceMode = AudienceMode.Distracting;
+        switch (StageReadyVR.Session.SessionSettings.Current.AudienceMode)
+        {
+            case StageReadyVR.Session.AudienceChoice.Mixed: audienceMode = AudienceMode.Mixed; break;
+            case StageReadyVR.Session.AudienceChoice.Distracting: audienceMode = AudienceMode.Distracting; break;
+            default: audienceMode = AudienceMode.Supportive; break;
+        }
     }
 
     void Start()
@@ -78,6 +83,7 @@ public class AudienceManager : MonoBehaviour
 
             npc.runtimeAnimatorController = audienceController;
             npc.applyRootMotion = false;
+            if (meshLibrary != null) meshLibrary.Apply(npc.gameObject);
 
             int behavior = ResolveBehavior();
             npc.SetInteger("Behavior", behavior);

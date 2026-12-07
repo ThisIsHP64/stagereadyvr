@@ -10,13 +10,6 @@ namespace StageReadyVR.Import
         IndexCards      // short cue cards, shown one card at a time
     }
 
-    /// <summary>How a text script is shown during sessions. Stored as an integer, so values are only appended.</summary>
-    public enum ScriptDisplay
-    {
-        Held,           // pages held at chest height
-        Teleprompter    // scrolling text at eye level toward the audience
-    }
-
     /// <summary>Named teleprompter speeds exposed by the setup menu.</summary>
     public enum TeleprompterPace
     {

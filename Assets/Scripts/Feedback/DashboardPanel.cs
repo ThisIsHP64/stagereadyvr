@@ -75,7 +75,16 @@ namespace StageReadyVR.Feedback
         {
             if (retryButton != null) retryButton.onClick.AddListener(() => OnRetry?.Invoke());
             if (nextButton != null) nextButton.onClick.AddListener(() => OnNext?.Invoke());
+            SetButtonLabel(retryButton, "Retry (A)");
+            SetButtonLabel(nextButton, "Main Menu (B)");
             Hide();
+        }
+
+        private static void SetButtonLabel(Button button, string label)
+        {
+            if (button == null) return;
+            TMP_Text text = button.GetComponentInChildren<TMP_Text>(true);
+            if (text != null) text.text = label;
         }
 
         public void Hide()
@@ -89,8 +98,37 @@ namespace StageReadyVR.Feedback
             if (backdrop != null) backdrop.FadeIn();   // dim the scene behind the panel
             gameObject.SetActive(true);
 
+            TranscriptScoreBars.Prepare(this, barFills);
+            RenderScores(report, true);
+            if (summaryText != null) summaryText.text = BuildSummary(report);
+
+            // coaching starts in a loading state; FeedbackController fills it in
+            // when the language model response returns via ShowCoaching()
+            if (coachingStatus != null)
+            {
+                coachingStatus.gameObject.SetActive(true);
+                coachingStatus.text = "Generating personalized feedback\u2026";
+            }
+            if (strengthsText != null) strengthsText.text = "";
+            if (recommendationsText != null) recommendationsText.text = "";
+        }
+
+        /// <summary>Redraws the scores after the transcript ratings arrive and the overall score is recomputed.</summary>
+        // the report on screen, so a failed coaching call can settle the ai bars to n/a
+        private SessionReport shownReport;
+
+        public void UpdateScores(SessionReport report)
+        {
+            if (report == null || !gameObject.activeInHierarchy) return;
+            RenderScores(report, false);
+        }
+
+        private void RenderScores(SessionReport report, bool coachingPending)
+        {
+            shownReport = report;
             var s = report.scores;
-            if (gradeLabel != null) gradeLabel.text = ScoreCalculator.Grade(s.overall);
+            if (gradeLabel != null) gradeLabel.text = ScoreCalculator.StarsText(s.stars);
+            StarRow.Show(this, gradeLabel, s.stars);
 
             float[] vals = { s.pace, s.fillerControl, s.eyeContact, s.volume, s.composure };
             string[] names = { "Pace", "Filler control", "Audience facing", "Volume", "Composure" };
@@ -100,30 +138,14 @@ namespace StageReadyVR.Feedback
                 bool demo = (i == 0 && report.hybridPaceSource == "manual_demo") ||
                             (i == 1 && report.hybridFillerSource == "manual_demo") ||
                             (i == 3 && report.hybridVolumeSource == "manual_demo");
-                bool missing = (i == 0 && report.hybridPaceSource == "unavailable") ||
-                               (i == 1 && report.hybridFillerSource == "unavailable") ||
-                               (i == 2 && report.hybridAudienceFacingSource == "unavailable") ||
-                               (i == 3 && report.hybridVolumeSource == "unavailable") ||
-                               (i == 4 && report.hybridComposureSource == "unavailable");
 
                 if (barLabels != null && i < barLabels.Length && barLabels[i] != null)
                     barLabels[i].text = names[i] + (demo ? " [DEMO]" : "");
                 if (barScoreLabels != null && i < barScoreLabels.Length && barScoreLabels[i] != null)
-                    barScoreLabels[i].text = missing ? "N/A" : Mathf.RoundToInt(vals[i]).ToString();
+                    barScoreLabels[i].text = ScoreCalculator.IsAvailable(vals[i]) ? Mathf.RoundToInt(vals[i]).ToString() : "N/A";
             }
 
-            TranscriptScoreBars.Prepare(this, barFills);
-            if (summaryText != null) summaryText.text = BuildSummary(report);
-
-            // Coaching starts in a loading state; FeedbackController fills it in
-            // when the LLM response returns via ShowCoaching().
-            if (coachingStatus != null)
-            {
-                coachingStatus.gameObject.SetActive(true);
-                coachingStatus.text = "Generating personalized feedback\u2026";
-            }
-            if (strengthsText != null) strengthsText.text = "";
-            if (recommendationsText != null) recommendationsText.text = "";
+            TranscriptScoreBars.Show(this, s.conceptualContinuity, s.curiosityClosure, coachingPending);
 
             StopAllCoroutines();
             StartCoroutine(AnimateFills(s, vals));
@@ -140,13 +162,13 @@ namespace StageReadyVR.Feedback
                 if (coachingStatus != null)
                 {
                     coachingStatus.gameObject.SetActive(true);
-                    coachingStatus.text = "Personalized feedback unavailable right now.";
+                    coachingStatus.text = CoachingFailureText(fb);
                 }
+                if (shownReport != null && gameObject.activeInHierarchy) RenderScores(shownReport, false);
                 return;
             }
 
             if (coachingStatus != null) coachingStatus.gameObject.SetActive(false);
-            TranscriptScoreBars.UpdateFromCoaching(this, fb.summary);
 
             // Summary as a short neutral paragraph.
             if (strengthsText != null)
@@ -164,9 +186,21 @@ namespace StageReadyVR.Feedback
                     ColoredBullets(fb.recommendations, "#F36153");
         }
 
+        /// <summary>The line shown when coaching fails, with the reason when one is known.</summary>
+        public static string CoachingFailureText(StageReadyVR.Coaching.CoachingFeedback fb)
+        {
+            const string generic = "Personalized feedback unavailable right now.";
+            string reason = fb != null ? fb.error : null;
+            if (string.IsNullOrWhiteSpace(reason)) return generic;
+            // reasons can come from a network reply, so they are kept short and free of markup
+            reason = EscapeMarkup(reason.Trim());
+            if (reason.Length > 240) reason = reason.Substring(0, 240) + "...";
+            return generic + "\n" + reason;
+        }
+
         private static string ColoredBullets(string[] items, string hex)
         {
-            if (items == null || items.Length == 0) return "\u2014";
+            if (items == null || items.Length == 0) return "-";
             var sb = new StringBuilder();
             foreach (var item in items)
                 sb.Append("<color=").Append(hex).Append(">\u2022</color> ")
@@ -194,8 +228,9 @@ namespace StageReadyVR.Feedback
                 for (int i = 0; i < barFills.Length && i < vals.Length; i++)
                     if (barFills[i] != null)
                     {
-                        barFills[i].fillAmount = (vals[i] / 100f) * k;
-                        barFills[i].color = ScoreColor(vals[i]);
+                        float v = Mathf.Max(0f, vals[i]);
+                        barFills[i].fillAmount = (v / 100f) * k;
+                        barFills[i].color = ScoreColor(v);
                     }
 
                 yield return null;
@@ -203,7 +238,7 @@ namespace StageReadyVR.Feedback
         }
 
         // Palette tiers: green (#269244) good, amber (#FFCC33) mid, red (#F36153) poor.
-        private static Color ScoreColor(float score)
+        public static Color ScoreColor(float score)
         {
             if (score >= 70f) return HexColor(0x26, 0x92, 0x44);   // green
             if (score >= 40f) return HexColor(0xFF, 0xCC, 0x33);   // amber
@@ -249,7 +284,7 @@ namespace StageReadyVR.Feedback
             if (r.distractorsFired > 0)
                 sb.AppendLine($"Distractors handled: {r.distractorsRecoveredQuickly}/{r.distractorsFired}");
             if (r.hybridPaceSource == "unavailable" || r.hybridFillerSource == "unavailable" || r.hybridAudienceFacingSource == "unavailable")
-                sb.AppendLine("Incomplete live data — overall score is provisional.");
+                sb.AppendLine("Some measurements were unavailable; the score uses the rest.");
             string transcript = r.transcript ?? "";
             if (transcript.Length > 140) transcript = transcript.Substring(0, 140) + "…";
             sb.AppendLine("Transcript: " + (string.IsNullOrWhiteSpace(transcript) ? "Not available" : EscapeMarkup(transcript)));

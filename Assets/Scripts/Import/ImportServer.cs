@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using StageReadyVR.Config;
 using UnityEngine;
 
 namespace StageReadyVR.Import
@@ -24,8 +25,17 @@ namespace StageReadyVR.Import
         const int MaxPinFailures = 5;
         const int UploadTimeoutMs = 60000;
         const string PinHeader = "X-Import-Pin";
+        const int MaxSettingsBytes = 4096;
+
+        [Serializable]
+        sealed class SettingsBody
+        {
+            public string assemblyai;
+            public string openai;
+        }
 
         readonly ImportStore store;
+        readonly LocalSecrets secrets;
         readonly object pinGate = new object();
         readonly SemaphoreSlim uploadSlot = new SemaphoreSlim(1, 1);
 
@@ -34,13 +44,18 @@ namespace StageReadyVR.Import
         string pin;
         int pinFailures;
 
-        public ImportServer(ImportStore store)
+        /// <param name="secrets">Where api keys sent from the settings form are saved; null turns the form off.</param>
+        public ImportServer(ImportStore store, LocalSecrets secrets = null)
         {
             this.store = store ?? throw new ArgumentNullException(nameof(store));
+            this.secrets = secrets;
         }
 
         public event Action<ImportedFile> FileImported;
         public event Action<string> UploadFailed;
+
+        /// <summary>Api keys were saved from the settings form.</summary>
+        public event Action SettingsChanged;
 
         public bool IsRunning { get; private set; }
         public int Port { get; private set; }
@@ -162,6 +177,12 @@ namespace StageReadyVR.Import
                     return;
                 }
 
+                if (request.HttpMethod == "POST" && path == "/settings" && secrets != null)
+                {
+                    HandleSettings(context);
+                    return;
+                }
+
                 Reply(context, 404, false, "Not found.");
             }
             catch (Exception e)
@@ -171,28 +192,86 @@ namespace StageReadyVR.Import
             }
         }
 
-        void HandleUpload(HttpListenerContext context)
+        // browsers always send origin on cross site posts, and every write needs the pin shown in vr
+        bool Authorize(HttpListenerContext context)
         {
             HttpListenerRequest request = context.Request;
-
-            // browsers always send origin on cross site posts
             string origin = request.Headers["Origin"];
             if (!string.IsNullOrEmpty(origin) &&
                 !string.Equals(origin, "http://" + request.Headers["Host"], StringComparison.OrdinalIgnoreCase))
             {
                 Reply(context, 403, false, "Request rejected.");
-                return;
+                return false;
             }
 
             switch (CheckPin(request.Headers[PinHeader] ?? string.Empty))
             {
                 case PinState.Locked:
                     Fail(context, 429, "Too many wrong PIN attempts. Stop and restart the import on the headset to try again.");
-                    return;
+                    return false;
                 case PinState.Wrong:
                     Fail(context, 403, "Wrong PIN. Check the code shown in VR.");
-                    return;
+                    return false;
             }
+            return true;
+        }
+
+        void HandleSettings(HttpListenerContext context)
+        {
+            if (!Authorize(context)) return;
+
+            long length = context.Request.ContentLength64;
+            if (length <= 0 || length > MaxSettingsBytes)
+            {
+                Reply(context, 400, false, "The settings were not sent correctly. Try again.");
+                return;
+            }
+
+            byte[] raw = ReadBody(context, (int)length);
+            SettingsBody body = null;
+            try
+            {
+                if (raw != null) body = JsonUtility.FromJson<SettingsBody>(Encoding.UTF8.GetString(raw));
+            }
+            catch (Exception)
+            {
+                body = null;
+            }
+            if (body == null)
+            {
+                Reply(context, 400, false, "The settings were not sent correctly. Try again.");
+                return;
+            }
+
+            // a blank field means leave that key as it is, so one key can be changed alone
+            foreach (var pair in new[] { (LocalSecrets.AssemblyAi, body.assemblyai), (LocalSecrets.OpenAi, body.openai) })
+            {
+                if (string.IsNullOrWhiteSpace(pair.Item2)) continue;
+                if (!secrets.Set(pair.Item1, pair.Item2, out string error))
+                {
+                    Reply(context, 422, false, KeyLabel(pair.Item1) + ": " + error);
+                    return;
+                }
+            }
+
+            RaiseSettingsChanged();
+            Reply(context, 200, true, DescribeKeys(secrets));
+        }
+
+        /// <summary>Which keys are present, never their values.</summary>
+        public static string DescribeKeys(LocalSecrets secrets)
+        {
+            if (secrets == null) return "Keys unavailable.";
+            return "Saved. " + KeyLabel(LocalSecrets.AssemblyAi) + ": " + (secrets.Has(LocalSecrets.AssemblyAi) ? "set" : "missing")
+                + ", " + KeyLabel(LocalSecrets.OpenAi) + ": " + (secrets.Has(LocalSecrets.OpenAi) ? "set" : "missing") + ".";
+        }
+
+        static string KeyLabel(string name) => name == LocalSecrets.AssemblyAi ? "AssemblyAI" : "OpenAI";
+
+        void HandleUpload(HttpListenerContext context)
+        {
+            HttpListenerRequest request = context.Request;
+            if (!Authorize(context)) return;
 
             if (!ImportValidator.TryParseKind(request.QueryString["kind"], out ImportKind kind))
             {
@@ -345,6 +424,12 @@ namespace StageReadyVR.Import
         void RaiseImported(ImportedFile file)
         {
             try { FileImported?.Invoke(file); }
+            catch (Exception e) { Debug.LogWarning("[ImportServer] handler: " + e.Message); }
+        }
+
+        void RaiseSettingsChanged()
+        {
+            try { SettingsChanged?.Invoke(); }
             catch (Exception e) { Debug.LogWarning("[ImportServer] handler: " + e.Message); }
         }
 

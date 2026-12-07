@@ -65,7 +65,7 @@ namespace StageReadyVR.PerformanceScoring
 #if UNITY_EDITOR
             // Set only in the running Unity Editor process using the included
             // StageReadyVR > REQ-3 > Set Editor Session API Key window.
-            string key = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+            string key = StageReadyVR.Config.LocalSecrets.Default.Get(StageReadyVR.Config.LocalSecrets.OpenAi);
             if (string.IsNullOrWhiteSpace(key))
             {
                 Fail(report, owner, "OpenAI API key not configured for this Unity Editor session.");
@@ -80,7 +80,7 @@ namespace StageReadyVR.PerformanceScoring
                     report.req3AiStatus = "completed";
                     report.req3AiError = "";
                     Commit(report, owner);
-                    Debug.Log("[REQ-3] SESSION REPORT SAVED — GPT-6 Luna SUCCESS\n" +
+                    Debug.Log("[REQ-3] SESSION REPORT SAVED, GPT-6 Luna SUCCESS\n" +
                               "Eye Contact: " + scores.eyeContact + "/100\n" +
                               "Filler Words: " + scores.fillerWords + "/100\n" +
                               "Confidence/Command: " + scores.confidence + "/100\n" +

@@ -18,29 +18,62 @@ using StageReadyVR.Feedback;
 /// </summary>
 public static class DashboardBuilder
 {
-    // Palette: https://coolors.co/2e4057-a1b5ce-ffcc33-269244-f36153-fff8f0
-    static readonly Color Bg = Hex(0x2E, 0x40, 0x57, 0.98f);   // dark slate
-    static readonly Color Card = Hex(0x26, 0x38, 0x4D, 1f);      // slightly darker slate
-    static readonly Color Track = Hex(0x3A, 0x4E, 0x66, 1f);      // muted slate (empty bar)
-    static readonly Color Accent = Hex(0x26, 0x92, 0x44, 1f);      // green
-    static readonly Color AccentDim = Hex(0x26, 0x92, 0x44, 0.25f);   // green faded (ring bg)
-    static readonly Color CornerBlue = Hex(0x61, 0x9B, 0xFF, 1f);   // bright blue accent for decorative corners
-    static readonly Color Amber = Hex(0xFF, 0xCC, 0x33, 1f);      // amber (mid tier)
-    static readonly Color TextHi = Hex(0xFF, 0xF8, 0xF0, 1f);      // warm off-white (headings)
-    static readonly Color TextLo = Hex(0xA1, 0xB5, 0xCE, 1f);      // powder blue (secondary text)
-    static readonly Color ButtonBorder = Hex(0xD6, 0xDE, 0xE8, 1f); // light gray action outline
-    static readonly Color Dim = Hex(0x1A, 0x24, 0x31, 1f);      // deep slate (backdrop)
+    // the palette lives in UiStyle so every menu shares the dashboard look
+    static readonly Color Bg = UiStyle.Bg;
+    static readonly Color Card = UiStyle.Card;
+    static readonly Color Track = UiStyle.Track;
+    static readonly Color Accent = UiStyle.Accent;
+    static readonly Color AccentDim = UiStyle.AccentDim;
+    static readonly Color CornerBlue = UiStyle.CornerBlue;
+    static readonly Color TextHi = UiStyle.TextHi;
+    static readonly Color TextLo = UiStyle.TextLo;
+    static readonly Color ButtonBorder = UiStyle.ButtonBorder;
+    static readonly Color Dim = UiStyle.Dim;
 
-    const string RoundedPanelSpritePath = "Assets/prefabs_custom_screeens/FeedbackDashboardRounded.png";
-    const string CornerArcSpritePath = "Assets/prefabs_custom_screeens/FeedbackDashboardCornerArc.png";
-
-    static Color Hex(int r, int g, int b, float a)
-        => new Color(r / 255f, g / 255f, b / 255f, a);
+    const string RoundedPanelSpritePath = UiStyle.RoundedPanelSpritePath;
+    const string CornerArcSpritePath = UiStyle.CornerArcSpritePath;
 
     const float PanelW = 1500f;
     const float PanelH = 820f;
     const float Pad = 56f;
     const float ColGap = 40f;
+
+    public const string PrefabPath = "Assets/prefabs_custom_screeens/FeedbackDashboard.prefab";
+
+    /// <summary>
+    /// Swaps the coaching scroll view of the saved dashboard prefab from a stencil
+    /// mask to a rect mask, in place, so the venues keep their wiring. Safe to run again.
+    /// </summary>
+    [MenuItem("StageReadyVR/Upgrade Feedback Dashboard")]
+    public static void UpgradePrefab()
+    {
+        GameObject root = PrefabUtility.LoadPrefabContents(PrefabPath);
+        try
+        {
+            bool changed = false;
+            foreach (ScrollRect scroll in root.GetComponentsInChildren<ScrollRect>(true))
+            {
+                if (scroll.name != "CoachingScroll") continue;
+                Mask stencil = scroll.GetComponent<Mask>();
+                if (stencil != null)
+                {
+                    Object.DestroyImmediate(stencil);
+                    changed = true;
+                }
+                if (scroll.GetComponent<RectMask2D>() == null)
+                {
+                    scroll.gameObject.AddComponent<RectMask2D>();
+                    changed = true;
+                }
+            }
+            if (changed) PrefabUtility.SaveAsPrefabAsset(root, PrefabPath);
+            Debug.Log("[DashboardBuilder] Coaching pane uses a rect mask" + (changed ? " (updated)." : " already."));
+        }
+        finally
+        {
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+    }
 
     [MenuItem("StageReadyVR/Build Feedback Dashboard")]
     public static void Build()
@@ -134,7 +167,7 @@ public static class DashboardBuilder
         Stretch(overallLabelRT);
         overallLabel.alignment = TextAlignmentOptions.Center;
 
-        var gradeRT = NewText(content, "GradeLabel", "\u2014", 30, Accent, FontStyles.Bold, out var gradeLabel);
+        var gradeRT = NewText(content, "GradeLabel", "-", 30, Accent, FontStyles.Bold, out var gradeLabel);
         gradeRT.anchorMin = new Vector2(0, 1);
         gradeRT.anchorMax = new Vector2(0, 1);
         gradeRT.pivot = new Vector2(0, 1);
@@ -190,7 +223,7 @@ public static class DashboardBuilder
             barFills[i] = fill;
         }
 
-        // (Timeline removed per design feedback — the left column ends at the bars.)
+        // the left column ends at the bars, there is no timeline
 
         // ── MIDDLE COLUMN: summary ──
         var midLabelRT = NewText(content, "SummaryLabel", "Summary", 22, TextHi, FontStyles.Bold, out var midLabel);
@@ -213,14 +246,15 @@ public static class DashboardBuilder
         coachLabel.alignment = TextAlignmentOptions.Left;
 
         // Scroll view: viewport (masked) holds a vertical content block.
+        // rect mask, not a stencil mask: the headset eye buffers have no stencil, so a
+        // stencil mask clips away everything inside it
         var scrollGO = new GameObject("CoachingScroll",
-            typeof(RectTransform), typeof(ScrollRect), typeof(Image), typeof(Mask));
+            typeof(RectTransform), typeof(ScrollRect), typeof(Image), typeof(RectMask2D));
         scrollGO.transform.SetParent(content, false);
         var scrollRT = (RectTransform)scrollGO.transform;
         Col(scrollRT, rightX, colW, 118, 560);          // the visible window
         var scrollBg = scrollGO.GetComponent<Image>();
         scrollBg.color = new Color(0.12f, 0.14f, 0.18f, 1f);
-        scrollGO.GetComponent<Mask>().showMaskGraphic = true;
 
         // Content holder: anchored to top, height driven by a ContentSizeFitter
         // so it grows with the coaching text and scrolls when taller than viewport.

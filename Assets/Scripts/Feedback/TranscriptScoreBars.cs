@@ -1,6 +1,4 @@
-using System;
 using System.Globalization;
-using System.Text.RegularExpressions;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,9 +6,8 @@ using UnityEngine.UI;
 namespace StageReadyVR.Feedback
 {
     /// <summary>
-    /// Adds two transcript-only AI score rows AFTER the five existing delivery bars.
-    /// Clones the Composure row so scene and prefab layouts remain untouched.
-    /// The original overall score and AI coaching text are never modified here.
+    /// Adds the two transcript score rows (ccs and cci) after the five delivery bars
+    /// by cloning the composure row, so scene and prefab layouts stay untouched.
     /// </summary>
     public sealed class TranscriptScoreBars : MonoBehaviour
     {
@@ -30,14 +27,17 @@ namespace StageReadyVR.Feedback
             if (display.EnsureRows(existingFills)) display.Clear();
         }
 
-        /// <summary>Called after the original AI coaching response arrives.</summary>
-        public static void UpdateFromCoaching(DashboardPanel dashboard, string coachingSummary)
+        /// <summary>
+        /// Shows the ccs and cci rows. A score below zero reads N/A, or an ellipsis while
+        /// the language model is still rating the transcript.
+        /// </summary>
+        public static void Show(DashboardPanel dashboard, float continuity, float curiosity, bool pending)
         {
             if (dashboard == null) return;
             var display = dashboard.GetComponent<TranscriptScoreBars>();
             if (display == null || !display.initialized) return;
-            display.SetScore(0, ParseScore(coachingSummary, "CCS (Conceptual Continuity):"));
-            display.SetScore(1, ParseScore(coachingSummary, "CCI (Curiosity Closure):"));
+            display.SetScore(0, continuity >= 0f ? (int?)Mathf.RoundToInt(continuity) : null, pending);
+            display.SetScore(1, curiosity >= 0f ? (int?)Mathf.RoundToInt(curiosity) : null, pending);
         }
 
         private bool EnsureRows(Image[] originalFills)
@@ -90,15 +90,15 @@ namespace StageReadyVR.Feedback
 
         private void Clear()
         {
-            for (int i = 0; i < 2; i++) SetScore(i, null);
+            for (int i = 0; i < 2; i++) SetScore(i, null, false);
         }
 
-        private void SetScore(int index, int? score)
+        private void SetScore(int index, int? score, bool pending)
         {
             if (index < 0 || index >= 2 || fills[index] == null || scoreLabels[index] == null) return;
             if (!score.HasValue)
             {
-                scoreLabels[index].text = "N/A";
+                scoreLabels[index].text = pending ? "..." : "N/A";
                 fills[index].fillAmount = 0f;
                 fills[index].color = new Color(0.55f, 0.60f, 0.66f, 0.7f);
                 return;
@@ -106,29 +106,7 @@ namespace StageReadyVR.Feedback
             int value = score.Value;
             scoreLabels[index].text = value.ToString(CultureInfo.InvariantCulture);
             fills[index].fillAmount = value / 100f;
-            fills[index].color = value >= 70 ? new Color(0x26 / 255f, 0x92 / 255f, 0x44 / 255f) :
-                                 value >= 40 ? new Color(1f, 0xCC / 255f, 0x33 / 255f) :
-                                               new Color(0xF3 / 255f, 0x61 / 255f, 0x53 / 255f);
-        }
-
-        /// <summary>
-        /// The backend deliberately adds validated metric lines to the beginning of
-        /// CoachingFeedback.summary. Only parse that labeled header, never arbitrary
-        /// transcript text or the AI's prose recommendations.
-        /// </summary>
-        private static int? ParseScore(string summary, string metricPrefix)
-        {
-            const string header = "TRANSCRIPT METRICS (AI estimates)";
-            if (string.IsNullOrEmpty(summary) || !summary.StartsWith(header, StringComparison.Ordinal)) return null;
-            string block = summary;
-            int end = summary.IndexOf("\n\n", StringComparison.Ordinal);
-            if (end >= 0) block = summary.Substring(0, end);
-            // Require a dedicated score line after the marker; CCI N/A remains N/A.
-            string pattern = @"(?m)^" + Regex.Escape(metricPrefix) + @"[ \t]*(?<n>\d{1,3})/100(?:[ \t]|$)";
-            Match match = Regex.Match(block, pattern, RegexOptions.CultureInvariant);
-            if (!match.Success) return null;
-            if (!int.TryParse(match.Groups["n"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int value)) return null;
-            return value >= 0 && value <= 100 ? (int?)value : null;
+            fills[index].color = DashboardPanel.ScoreColor(value);
         }
     }
 }

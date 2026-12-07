@@ -33,6 +33,9 @@ namespace StageReadyVR.Import
   .kind input { width: auto; margin-top: 3px; }
   .kind small { display: block; color: #b6bdcc; margin-top: 2px; }
   #status { margin-top: 18px; min-height: 24px; }
+  details { margin-top: 32px; padding-top: 16px; border-top: 1px solid #3a4052; }
+  summary { cursor: pointer; font-weight: 600; }
+  #keyStatus { margin-top: 18px; min-height: 24px; }
   .ok { color: #6fdc8c; }
   .bad { color: #ff8a80; }
 </style>
@@ -47,12 +50,22 @@ namespace StageReadyVR.Import
     <legend>What is this file?</legend>
     <label class=""kind""><input type=""radio"" name=""kind"" value=""presentation""><span>Presentation slides<small>A .pdf exported from your slides, shown on the screen behind you.</small></span></label>
     <label class=""kind""><input type=""radio"" name=""kind"" value=""cards""><span>Index cards<small>A .pdf, or a .txt where a blank line or a line of --- starts a new card.</small></span></label>
-    <label class=""kind""><input type=""radio"" name=""kind"" value=""script""><span>Script<small>Your full speech as a .txt or .pdf, shown as pages you can turn.</small></span></label>
+    <label class=""kind""><input type=""radio"" name=""kind"" value=""script""><span>Script<small>Your full speech. A .txt can scroll on the teleprompter or be held as pages; a .pdf is held as pages.</small></span></label>
   </fieldset>
   <label for=""file"">File</label>
   <input id=""file"" type=""file"" accept="".txt,.pdf,text/plain,application/pdf"">
   <button id=""send"">Upload</button>
   <div id=""status"" role=""status""></div>
+  <details id=""settings"">
+    <summary>Api keys (one time setup)</summary>
+    <p>Keys are saved privately on the headset and reused for every session. Leave a field blank to keep the saved key. The headset never sends keys back.</p>
+    <label for=""aai"">AssemblyAI key</label>
+    <input id=""aai"" type=""password"" autocomplete=""off"">
+    <label for=""oai"">OpenAI key</label>
+    <input id=""oai"" type=""password"" autocomplete=""off"">
+    <button id=""saveKeys"">Save keys</button>
+    <div id=""keyStatus"" role=""status""></div>
+  </details>
 </main>
 <script>
   var send = document.getElementById('send');
@@ -62,6 +75,34 @@ namespace StageReadyVR.Import
     statusBox.textContent = message;
     statusBox.className = good ? 'ok' : 'bad';
   }
+
+  var saveKeys = document.getElementById('saveKeys');
+  var keyStatus = document.getElementById('keyStatus');
+
+  function showKeys(message, good) {
+    keyStatus.textContent = message;
+    keyStatus.className = good ? 'ok' : 'bad';
+  }
+
+  saveKeys.addEventListener('click', function () {
+    var pin = document.getElementById('pin').value.trim();
+    var aai = document.getElementById('aai');
+    var oai = document.getElementById('oai');
+    if (!/^[0-9]{6}$/.test(pin)) { showKeys('Enter the 6 digit PIN from your headset at the top of the page.', false); return; }
+    if (!aai.value.trim() && !oai.value.trim()) { showKeys('Paste at least one key.', false); return; }
+
+    saveKeys.disabled = true;
+    showKeys('Saving...', true);
+    fetch('/settings', {
+      method: 'POST',
+      headers: { 'X-Import-Pin': pin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assemblyai: aai.value.trim(), openai: oai.value.trim() })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { showKeys(j.message, j.ok); if (j.ok) { aai.value = ''; oai.value = ''; } })
+      .catch(function () { showKeys('Could not reach the headset. Check that you are on the same Wi-Fi.', false); })
+      .then(function () { saveKeys.disabled = false; });
+  });
 
   send.addEventListener('click', function () {
     var pin = document.getElementById('pin').value.trim();

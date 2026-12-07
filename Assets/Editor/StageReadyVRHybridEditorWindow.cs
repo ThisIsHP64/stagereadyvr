@@ -74,7 +74,7 @@ public class StageReadyVRHybridEditorWindow : EditorWindow
         {
             var s = preview.scores;
             EditorGUILayout.Space(8f);
-            EditorGUILayout.LabelField("UNITY SCORE: " + Mathf.RoundToInt(s.overall) + "/100  —  " + ScoreCalculator.Grade(s.overall), EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("UNITY SCORE: " + Mathf.RoundToInt(s.overall) + "/100,  " + ScoreCalculator.Grade(s.overall), EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Pace " + Mathf.RoundToInt(s.pace) + " | Filler " + Mathf.RoundToInt(s.fillerControl) + " | Facing " + Mathf.RoundToInt(s.eyeContact));
             EditorGUILayout.LabelField("Volume " + Mathf.RoundToInt(s.volume) + " | Composure " + Mathf.RoundToInt(s.composure));
             EditorGUILayout.HelpBox("WPM, filler words and volume are manually provided demo measurements. Audience-facing and composure are also demo unless loaded directly from the running scene.", MessageType.Warning);
@@ -83,15 +83,16 @@ public class StageReadyVRHybridEditorWindow : EditorWindow
         EditorGUILayout.Space(10f);
         EditorGUILayout.LabelField("OpenAI (Unity Editor ONLY)", EditorStyles.boldLabel);
         editorApiKey = EditorGUILayout.PasswordField("OpenAI API key", editorApiKey);
-        if (GUILayout.Button("Use this key for Play Mode (until Unity closes)"))
+        if (GUILayout.Button("Save this key (kept across restarts)"))
         {
             if (string.IsNullOrWhiteSpace(editorApiKey))
                 status = "Enter your API key first.";
-            else
+            else if (StageReadyVR.Config.LocalSecrets.Default.Set(StageReadyVR.Config.LocalSecrets.OpenAi, editorApiKey, out string saveError))
             {
-                System.Environment.SetEnvironmentVariable("OPENAI_API_KEY", editorApiKey.Trim());
-                status = "API key configured in this Unity Editor process (not saved to disk).";
+                editorApiKey = "";
+                status = "API key saved outside the project; it is reused after restarts (StageReadyVR > API Keys).";
             }
+            else status = saveError;
         }
         EditorGUI.BeginDisabledGroup(pending != null);
         if (GUILayout.Button("2. Generate REAL AI Coaching", GUILayout.Height(36))) RequestCoaching();
@@ -102,7 +103,7 @@ public class StageReadyVRHybridEditorWindow : EditorWindow
         {
             if (coaching.ok)
             {
-                EditorGUILayout.LabelField("AI Coaching — Success", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("AI Coaching: Success", EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(coaching.summary, EditorStyles.wordWrappedLabel);
                 EditorGUILayout.Space(4f);
                 EditorGUILayout.LabelField("Strengths", EditorStyles.boldLabel);
@@ -183,7 +184,7 @@ public class StageReadyVRHybridEditorWindow : EditorWindow
         Calculate();
         if (preview == null) return;
         string key = string.IsNullOrWhiteSpace(editorApiKey)
-            ? System.Environment.GetEnvironmentVariable("OPENAI_API_KEY") : editorApiKey;
+            ? StageReadyVR.Config.LocalSecrets.Default.Get(StageReadyVR.Config.LocalSecrets.OpenAi) : editorApiKey;
         string error;
         pending = HybridOpenAIClient.CreateRequest(preview, key, out error);
         if (pending == null) { status = error; return; }

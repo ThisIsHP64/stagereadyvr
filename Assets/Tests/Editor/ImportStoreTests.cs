@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace StageReadyVR.Import.Tests
 {
@@ -213,93 +214,174 @@ namespace StageReadyVR.Import.Tests
         }
 
         [Test]
-        public void ActiveNotesSurviveReloadAndAreIndependentOfThePresentation()
+        public void SlidesAndNotesSurviveReloadIndependently()
+        {
+            SaveResult deck = store.Save(ImportValidatorTests.MinimalPdf(), "deck.pdf", ImportKind.Presentation);
+            SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
+            SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
+            Assert.IsTrue(store.SetActive(SessionSlot.Presentation, deck.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Teleprompter, script.File.id));
+
+            var reloaded = new ImportStore(dir);
+            Assert.AreEqual(deck.File.id, reloaded.GetActivePresentation().id);
+            Assert.AreEqual(script.File.id, reloaded.GetActive(SessionSlot.Teleprompter).id);
+
+            Assert.IsTrue(reloaded.SetActive(SessionSlot.Held, cards.File.id));
+            reloaded = new ImportStore(dir);
+            Assert.AreEqual(deck.File.id, reloaded.GetActivePresentation().id, "the slides never depend on the notes");
+            Assert.AreEqual(cards.File.id, reloaded.GetActive(SessionSlot.Held).id);
+        }
+
+        // both are driven by the left stick, so only one of them can be in a session
+        [Test]
+        public void TeleprompterAndHeldReplaceEachOther()
+        {
+            SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
+            SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
+
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, cards.File.id, out SessionSlot? cleared));
+            Assert.IsNull(cleared, "nothing else was chosen");
+
+            Assert.IsTrue(store.SetActive(SessionSlot.Teleprompter, script.File.id, out cleared));
+            Assert.AreEqual(SessionSlot.Held, cleared);
+            Assert.IsNull(store.GetActive(SessionSlot.Held));
+            Assert.AreEqual(script.File.id, store.GetActive(SessionSlot.Teleprompter).id);
+
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, script.File.id, out cleared));
+            Assert.AreEqual(SessionSlot.Teleprompter, cleared);
+            Assert.IsNull(store.GetActive(SessionSlot.Teleprompter));
+            Assert.AreEqual(script.File.id, store.GetActive(SessionSlot.Held).id);
+        }
+
+        [Test]
+        public void ClearingOneNotesSlotLeavesTheOther()
+        {
+            SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, cards.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Teleprompter, null, out SessionSlot? cleared));
+            Assert.IsNull(cleared);
+            Assert.AreEqual(cards.File.id, store.GetActive(SessionSlot.Held).id);
+        }
+
+        [Test]
+        public void ChoosingTheSlidesNeverClearsTheNotes()
         {
             SaveResult deck = store.Save(ImportValidatorTests.MinimalPdf(), "deck.pdf", ImportKind.Presentation);
             SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
-            Assert.IsTrue(store.SetActivePresentation(deck.File.id));
-            Assert.IsTrue(store.SetActiveNotes(cards.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, cards.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Presentation, deck.File.id, out SessionSlot? cleared));
+            Assert.IsNull(cleared);
+            Assert.AreEqual(cards.File.id, store.GetActive(SessionSlot.Held).id);
+        }
+
+        // an index saved before the rule may hold both; the teleprompter had the stick then, so it stays
+        [Test]
+        public void SavedIndexWithBothKeepsTheTeleprompter()
+        {
+            SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
+            SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
+            string path = Path.Combine(dir, "index.json");
+            string json = File.ReadAllText(path);
+            json = json.Replace("\"activeTeleprompterId\":\"\"", "\"activeTeleprompterId\":\"" + script.File.id + "\"")
+                       .Replace("\"activeHeldId\":\"\"", "\"activeHeldId\":\"" + cards.File.id + "\"");
+            File.WriteAllText(path, json);
 
             var reloaded = new ImportStore(dir);
-            Assert.AreEqual(cards.File.id, reloaded.GetActiveNotes().id);
-            Assert.AreEqual(deck.File.id, reloaded.GetActivePresentation().id);
+            Assert.AreEqual(script.File.id, reloaded.GetActive(SessionSlot.Teleprompter)?.id, "the test index was not written as intended");
+            Assert.IsNull(reloaded.GetActive(SessionSlot.Held));
         }
 
         [Test]
-        public void PresentationCannotBeActiveNotes()
+        public void SlotsOnlyAcceptFittingFiles()
         {
             SaveResult deck = store.Save(ImportValidatorTests.MinimalPdf(), "deck.pdf", ImportKind.Presentation);
-            Assert.IsFalse(store.SetActiveNotes(deck.File.id));
-            Assert.IsFalse(store.SetActiveNotes("not-an-id"));
-            Assert.IsNull(store.GetActiveNotes());
+            SaveResult pdfScript = store.Save(ImportValidatorTests.MinimalPdf(), "talk.pdf", ImportKind.Script);
+            SaveResult cards = store.Save(Text("one"), "cards.txt", ImportKind.IndexCards);
+
+            Assert.IsFalse(store.SetActive(SessionSlot.Held, deck.File.id), "slides are never held");
+            Assert.IsFalse(store.SetActive(SessionSlot.Teleprompter, pdfScript.File.id), "pdf pages cannot scroll");
+            Assert.IsFalse(store.SetActive(SessionSlot.Teleprompter, cards.File.id), "cards are not a scrolling script");
+            Assert.IsFalse(store.SetActive(SessionSlot.Presentation, cards.File.id));
+            Assert.IsFalse(store.SetActive(SessionSlot.Held, "not-an-id"));
+
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, pdfScript.File.id));
+            Assert.IsNull(store.GetActive(SessionSlot.Teleprompter));
         }
 
         [Test]
-        public void ClearingAndDeletingActiveNotesWorks()
+        public void ClearingAndDeletingClearsEverySlotHoldingTheFile()
         {
             SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
-            Assert.IsTrue(store.SetActiveNotes(script.File.id));
-            Assert.IsTrue(store.SetActiveNotes(null));
-            Assert.IsNull(store.GetActiveNotes());
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, script.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, null));
+            Assert.IsNull(store.GetActive(SessionSlot.Held));
 
-            store.SetActiveNotes(script.File.id);
+            store.SetActive(SessionSlot.Held, script.File.id);
+            store.SetActive(SessionSlot.Teleprompter, script.File.id);
             store.Delete(script.File.id);
-            Assert.IsNull(store.GetActiveNotes());
+            Assert.IsNull(store.GetActive(SessionSlot.Held));
+            Assert.IsNull(store.GetActive(SessionSlot.Teleprompter));
         }
 
         [Test]
-        public void IndexWrittenBeforeNotesExistedStillLoads()
-        {
-            SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
-            string json = File.ReadAllText(Path.Combine(dir, "index.json")).Replace(",\"activeNotesId\":\"\"", string.Empty);
-            File.WriteAllText(Path.Combine(dir, "index.json"), json);
-
-            Assert.AreEqual(1, store.List().Count);
-            Assert.IsNull(store.GetActiveNotes());
-            Assert.AreEqual(script.File.id, store.List()[0].id);
-        }
-
-        [Test]
-        public void TamperedNotesIdIsIgnored()
+        public void TamperedSlotIdsAreIgnored()
         {
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "index.json"),
-                "{\"files\":[],\"activeNotesId\":\"../../secret\"}");
-            Assert.IsNull(store.GetActiveNotes());
-        }
-    
-        [Test]
-        public void ScriptDisplayDefaultsToHeldAndPersists()
-        {
-            Assert.AreEqual(ScriptDisplay.Held, store.GetScriptDisplay());
-            Assert.IsTrue(store.SetScriptDisplay(ScriptDisplay.Teleprompter));
-            Assert.AreEqual(ScriptDisplay.Teleprompter, new ImportStore(dir).GetScriptDisplay());
+                "{\"version\":2,\"files\":[],\"activeHeldId\":\"../../secret\",\"activeTeleprompterId\":\"x\"}");
+            Assert.IsNull(store.GetActive(SessionSlot.Held));
+            Assert.IsNull(store.GetActive(SessionSlot.Teleprompter));
         }
 
-        [Test]
-        public void ScriptDisplaySurvivesImportsAndNotesChanges()
+        // an index from before the split must keep showing the same notes in the same place
+        [TestCase(1, 1, true)]
+        [TestCase(1, -1, true)]
+        [TestCase(0, 1, false)]
+        [TestCase(1, 0, false)]
+        public void OldSharedNotesSlotMigratesToWhereItWasShown(int scriptDisplay, int teleprompterEnabled, bool onTeleprompter)
         {
-            store.SetScriptDisplay(ScriptDisplay.Teleprompter);
             SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
-            store.SetActiveNotes(script.File.id);
-            store.Delete(script.File.id);
-            Assert.AreEqual(ScriptDisplay.Teleprompter, store.GetScriptDisplay());
-        }
+            WriteOldIndex(script.File, scriptDisplay, teleprompterEnabled);
 
-        [TestCase("{\"files\":[]}")]
-        [TestCase("{\"files\":[],\"scriptDisplay\":7}")]
-        [TestCase("{\"files\":[],\"scriptDisplay\":-1}")]
-        public void MissingOrUnknownScriptDisplayReadsAsHeld(string json)
-        {
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "index.json"), json);
-            Assert.AreEqual(ScriptDisplay.Held, store.GetScriptDisplay());
+            var reloaded = new ImportStore(dir);
+            Assert.AreEqual(onTeleprompter ? script.File.id : null, reloaded.GetActive(SessionSlot.Teleprompter)?.id);
+            Assert.AreEqual(onTeleprompter ? null : script.File.id, reloaded.GetActive(SessionSlot.Held)?.id);
         }
 
         [Test]
-        public void UnknownScriptDisplayCannotBeSaved()
+        public void OldCardsSetToTeleprompterStayHeld()
         {
-            Assert.IsFalse(store.SetScriptDisplay((ScriptDisplay)9));
+            SaveResult cards = store.Save(Text("a\n\nb"), "cards.txt", ImportKind.IndexCards);
+            WriteOldIndex(cards.File, 1, 1);
+            Assert.AreEqual(cards.File.id, new ImportStore(dir).GetActive(SessionSlot.Held).id);
+        }
+
+        [Test]
+        public void MigrationIsWrittenOnceAndSurvivesTheNextSave()
+        {
+            SaveResult script = store.Save(Text("words"), "talk.txt", ImportKind.Script);
+            WriteOldIndex(script.File, 1, 1);
+
+            var migrated = new ImportStore(dir);
+            migrated.Save(Text("more"), "other.txt", ImportKind.Script);
+            Assert.AreEqual(script.File.id, new ImportStore(dir).GetActive(SessionSlot.Teleprompter).id);
+            StringAssert.Contains("\"version\":2", File.ReadAllText(Path.Combine(dir, "index.json")));
+        }
+
+        [Test]
+        public void TeleprompterPaceDefaultsToMediumAndPersists()
+        {
+            Assert.AreEqual(TeleprompterPace.Medium, store.GetTeleprompterPace());
+            Assert.IsTrue(store.SetTeleprompterPace(TeleprompterPace.Fast));
+            Assert.AreEqual(TeleprompterPace.Fast, new ImportStore(dir).GetTeleprompterPace());
+            Assert.IsFalse(store.SetTeleprompterPace((TeleprompterPace)9));
+        }
+
+        void WriteOldIndex(ImportedFile file, int scriptDisplay, int teleprompterEnabled)
+        {
+            string json = "{\"files\":[" + JsonUtility.ToJson(file) + "],\"activeNotesId\":\"" + file.id
+                + "\",\"scriptDisplay\":" + scriptDisplay + ",\"teleprompterEnabled\":" + teleprompterEnabled + "}";
+            File.WriteAllText(Path.Combine(dir, "index.json"), json);
         }
     }
 }

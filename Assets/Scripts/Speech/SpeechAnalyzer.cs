@@ -42,13 +42,21 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
     [Tooltip("Silence longer than this (seconds) counts as a long pause")]
     public float pauseThreshold = 2.5f;
 
-    [Header("Filler Words")]
-    [Tooltip("Words/phrases counted as fillers (lowercase, no punctuation)")]
-    public List<string> fillerWords = new List<string>
+    // only true disfluencies count; words such as like, so or well are usually real
+    // words in a sentence, and counting them would punish ordinary speech
+    public static readonly string[] FillerWords =
     {
-        "um", "uh", "er", "ah", "like", "you know", "so", "actually",
-        "basically", "literally", "right", "okay", "well", "hmm"
+        "um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mm", "you know", "i mean"
     };
+
+    // seconds after the last loud mic reading that still count as speaking
+    const float SpeakingHoldSeconds = 0.5f;
+
+    // a partial transcript arrives roughly this long after the speaker starts a turn
+    const float PartialLatencySeconds = 0.5f;
+
+    // used to spread a turn's words when its start was not seen, about 150 wpm
+    const float FallbackSecondsPerWord = 0.4f;
 
     // ── Internal state ────────────────────────────────────────────────
     private bool isAnalyzing = false;
@@ -92,6 +100,8 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
     // in _lagSamples and summarized at StopAnalysis for the paper's
     // latency reporting (mean / min / max / n).
     private float _lastStoppedTime = -1f;
+    private float turnStartedAt = -1f;
+    private float lastLoudAt = -100f;
     private readonly List<float> _lagSamples = new List<float>();
 
     // ── ISpeechMetricsSource implementation ───────────────────────────
@@ -101,6 +111,13 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
     public float AverageWpm => ComputeAverageWpm();
     public float WpmStdDev => ComputeWpmStdDev();
     public float AverageVolumeDb => ComputeAverageVolumeDb();
+    public float VolumeStdDevDb => ComputeVolumeStdDevDb();
+
+    /// <summary>True while the mic hears speech, so gaze can be judged over speaking time only.</summary>
+    public bool IsSpeaking => isAnalyzing && Time.time - lastLoudAt <= SpeakingHoldSeconds;
+
+    /// <summary>True once any mic level was measured, so a silent mic is not mistaken for silence.</summary>
+    public bool HasVolumeData => volumeSamplesDb.Count > 0;
     public int LongPauseCount => longPauseCount;
     public float LongestPauseSeconds => longestPause;
     public string Transcript => GetTranscript();
@@ -146,7 +163,9 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
 
     private void CaptureSharedVolume(float db)
     {
-        if (isAnalyzing) volumeSamplesDb.Add(db);
+        if (!isAnalyzing) return;
+        volumeSamplesDb.Add(db);
+        if (db > StageReadyVR.Scoring.PosterScoring.SpeechGateDb) lastLoudAt = Time.time;
     }
 
     public void StopAnalysis()
@@ -157,7 +176,6 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
         UnsubscribeTranscriber();
         if (transcriber != null) transcriber.Deactivate();
         //StopMicrophone();
-        Debug.Log($"[SpeechAnalyzer] Transcript: {GetTranscript()}");
 
         Debug.Log($"[SpeechAnalyzer] Analysis stopped. Words: {totalWords}, " +
                   $"Fillers: {fillerCount}, Avg WPM: {AverageWpm:F0}");
@@ -226,6 +244,8 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
 
     private void OnPartial(string text)
     {
+        // the first partial of a turn marks roughly when the speaker began it
+        if (turnStartedAt < 0f && !string.IsNullOrWhiteSpace(text)) turnStartedAt = Time.time - PartialLatencySeconds;
         lastPartial = text;
     }
 
@@ -238,7 +258,7 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
 
         // [TIMING] Lag from utterance end (OnStoppedListening) to finalized
         // transcript arrival. Only logged when a stop was stamped and the
-        // delta is sane (>0, < 30 s) — a final chunk can occasionally arrive
+        // delta is sane (>0, < 30 s); a final chunk can occasionally arrive
         // before the stop event, which would give a meaningless value.
         if (_lastStoppedTime > 0f)
         {
@@ -281,12 +301,18 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
     private void ProcessFinalizedChunk(string chunk)
     {
         string[] words = TokenizeLower(chunk);
-        if (words.Length == 0) return;
+        if (words.Length == 0) { turnStartedAt = -1f; return; }
 
         float now = speechEndedAt >= 0f ? speechEndedAt : Time.time;
 
-        // Pause detection: gap since last spoken word.
-        float gap = now - lastWordTime;
+        // a final turn arrives all at once, so its words are spread across the time it
+        // was spoken; stamping them all at arrival would make pace look jumpy
+        float spokenFrom = turnStartedAt >= 0f ? turnStartedAt : now - words.Length * FallbackSecondsPerWord;
+        spokenFrom = Mathf.Clamp(spokenFrom, lastWordTime, now);
+        turnStartedAt = -1f;
+
+        // pause detection: silence between the previous turn and this one
+        float gap = spokenFrom - lastWordTime;
         if (gap >= pauseThreshold)
         {
             longPauseCount++;
@@ -294,13 +320,13 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
             feedbackController?.AddEvent(EventKind.LongPause, $"{gap:F1}s pause");
         }
 
-        // Multi-word filler phrases first, then single tokens.
+        // multi-word filler phrases first, then single tokens
         int i = 0;
         while (i < words.Length)
         {
             bool matchedPhrase = false;
 
-            foreach (var filler in fillerWords)
+            foreach (var filler in FillerWords)
             {
                 if (!filler.Contains(" ")) continue;
                 string[] parts = filler.Split(' ');
@@ -320,15 +346,14 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
             }
             if (matchedPhrase) continue;
 
-            if (fillerWords.Contains(words[i]))
+            if (System.Array.IndexOf(FillerWords, words[i]) >= 0)
                 RegisterFiller(words[i]);
 
             i++;
         }
 
-        // Word + pace bookkeeping.
-        foreach (var _ in words)
-            wordTimestamps.Add(now);
+        for (int w = 0; w < words.Length; w++)
+            wordTimestamps.Add(Mathf.Lerp(spokenFrom, now, words.Length == 1 ? 1f : (float)w / (words.Length - 1)));
 
         totalWords += words.Length;
         lastWordTime = now;
@@ -367,7 +392,9 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
 
         float windowMinutes = wpmWindowSeconds / 60f;
         float wpm = inWindow / windowMinutes;
-        wpmSamples.Add(wpm);
+
+        // only full windows with speech in them measure pace; silence is a pause, not slow speech
+        if (inWindow > 0 && now - sessionStartTime >= wpmWindowSeconds) wpmSamples.Add(wpm);
 
         if (wpm > 200f)
         {
@@ -443,19 +470,14 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
 
     private float ComputeAverageVolumeDb()
     {
-        if (volumeSamplesDb.Count == 0) return -80f;
+        StageReadyVR.Scoring.PosterScoring.SpeakingLevel(volumeSamplesDb, out float mean, out _);
+        return float.IsNaN(mean) ? -80f : mean;
+    }
 
-        // Only count samples above the noise floor so silence doesn't drag
-        // the average down to the floor value.
-        float sum = 0f;
-        int counted = 0;
-        foreach (var db in volumeSamplesDb)
-        {
-            if (db <= -60f) continue;
-            sum += db;
-            counted++;
-        }
-        return counted > 0 ? sum / counted : -80f;
+    private float ComputeVolumeStdDevDb()
+    {
+        StageReadyVR.Scoring.PosterScoring.SpeakingLevel(volumeSamplesDb, out _, out float std);
+        return float.IsNaN(std) ? 0f : std;
     }
 
     // ── Unity lifecycle ───────────────────────────────────────────────
@@ -497,6 +519,8 @@ public class SpeechAnalyzer : MonoBehaviour, ISpeechMetricsSource
         // [TIMING] reset lag capture per session
         _lastStoppedTime = -1f;
         _lagSamples.Clear();
+        turnStartedAt = -1f;
+        lastLoudAt = -100f;
     }
 
     public string GetTranscript() => committedTranscript.Trim();

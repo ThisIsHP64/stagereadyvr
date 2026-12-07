@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using StageReadyVR.Config;
 using UnityEngine;
 
 namespace StageReadyVR.Import
@@ -24,6 +25,9 @@ namespace StageReadyVR.Import
         /// <summary>An upload or startup problem, as a message that is safe to show the user.</summary>
         public event Action<string> Failed;
 
+        /// <summary>Api keys were saved from the upload page.</summary>
+        public event Action KeysChanged;
+
         /// <summary>Instructions or progress text suitable for a label.</summary>
         public event Action<string> StatusChanged;
 
@@ -44,8 +48,9 @@ namespace StageReadyVR.Import
                 return;
             }
 
-            var candidate = new ImportServer(Store);
+            var candidate = new ImportServer(Store, LocalSecrets.Default);
             candidate.FileImported += file => Enqueue(() => OnFileImported(file));
+            candidate.SettingsChanged += () => Enqueue(OnKeysChanged);
             candidate.UploadFailed += message => Enqueue(() => Fail(message));
 
             if (!candidate.Start(address, preferredPort))
@@ -100,6 +105,12 @@ namespace StageReadyVR.Import
         {
             SetStatus("Imported " + file.displayName + ".");
             Imported?.Invoke(file);
+        }
+
+        void OnKeysChanged()
+        {
+            SetStatus("Api keys saved.");
+            KeysChanged?.Invoke();
         }
 
         void Fail(string message)

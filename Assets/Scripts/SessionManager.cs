@@ -5,6 +5,7 @@ using StageReadyVR.Controllers;
 using StageReadyVR.Feedback;
 using StageReadyVR.Notes;
 using StageReadyVR.Presentation;
+using StageReadyVR.Session;
 
 /// <summary>
 /// Manages the full session lifecycle:
@@ -27,8 +28,8 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
     public GameObject countdownPanel;
     public TextMeshProUGUI countdownText;
 
-    [Header("UI - Left Peripheral HUD")]
-    [Tooltip("World Space canvas positioned to the player's left")]
+    [Header("UI - Session HUD")]
+    [Tooltip("World Space canvas above the teleprompter, or to the player's left without one")]
     public GameObject sessionHUD;
     public TextMeshProUGUI timerText;
     [Tooltip("CenterEyeAnchor; HUD is positioned relative to this")]
@@ -39,6 +40,8 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
     public float hudForwardOffset = 1.2f;
     [Tooltip("Vertical offset so the HUD sits slightly below eye level")]
     public float hudVerticalOffset = -0.25f;
+    [Tooltip("Metres between the top of the teleprompter and the timer above it")]
+    public float hudGapAboveTeleprompter = 0.03f;
 
     [Header("Session")]
     public int sessionDuration;                 // seconds, read from PlayerPrefs
@@ -64,6 +67,11 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
     
     private bool sessionActive = false;
     private bool sessionEnded = false;
+    private float resultsInputFrom = float.MaxValue;
+    private PauseManager pauseManager;
+
+    // the press that ends a session must not also click a results button
+    private const float ResultsInputDelay = 1.5f;
     private LiveSpeechHud liveSpeechHud;
 
     /// <summary>True between the end of the countdown and the end of the session.</summary>
@@ -89,13 +97,25 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
 
     void Start()
     {
-        sessionDuration = PlayerPrefs.GetInt("SessionDuration", 5) * 60;
+        SessionSettings settings = SessionSettings.Current;
+        sessionDuration = settings.DurationMinutes * 60;
         timeRemaining = sessionDuration;
+
+        // the report names the venue the menu chose, falling back to the scene's own label
+        Venue venue = VenueCatalog.ForScene(gameObject.scene.name);
+        if (venue != null) environmentName = venue.DisplayName;
+
+        if (feedbackController == null) feedbackController = FindObjectOfType<FeedbackController>();
+        if (feedbackController != null && feedbackController.Dashboard != null)
+        {
+            feedbackController.Dashboard.OnRetry = RestartSession;
+            feedbackController.Dashboard.OnNext = ReturnToMainMenu;
+        }
 
         if (countdownPanel != null) countdownPanel.SetActive(false);
         if (sessionHUD != null) sessionHUD.SetActive(false);
 
-        // No marker — countdown begins automatically once the scene is up.
+        // no marker, the countdown begins once the scene is up
         StartCoroutine(Countdown());
     }
 
@@ -140,12 +160,6 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
         sessionActive = true;
         sessionEnded = false;
 
-        if (sessionHUD != null)
-        {
-            sessionHUD.SetActive(true);
-            PositionHUD();
-        }
-
         // placed now rather than at scene load because the head pose is only reliable once tracking settles
         if (projectionScreen != null && centerEyeAnchor != null)
             projectionScreen.Place(centerEyeAnchor);
@@ -153,6 +167,13 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
             heldNotes.Begin(centerEyeAnchor);
         if (teleprompter != null && centerEyeAnchor != null)
             teleprompter.Begin(centerEyeAnchor);
+
+        // after the teleprompter, so the timer can sit on top of it
+        if (sessionHUD != null)
+        {
+            sessionHUD.SetActive(true);
+            PositionHUD();
+        }
 
         if (feedbackController == null) feedbackController = FindObjectOfType<FeedbackController>();
         if (headLogger == null) headLogger = FindObjectOfType<HeadMovementLogger>();
@@ -173,7 +194,17 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
 
     void Update()
     {
-        if (!sessionActive || sessionEnded) return;
+        if (sessionEnded)
+        {
+            // results shortcuts for when the controller ray is not on the dashboard
+            if (Time.time < resultsInputFrom) return;
+            if (pauseManager == null) pauseManager = FindObjectOfType<PauseManager>();
+            if (pauseManager != null && pauseManager.IsPaused) return;
+            if (XRControllerInput.GetDown(ControllerButton.RightPrimary)) RestartSession();
+            else if (XRControllerInput.GetDown(ControllerButton.RightSecondary)) ReturnToMainMenu();
+            return;
+        }
+        if (!sessionActive) return;
 
         timeRemaining -= Time.deltaTime;
         UpdateTimerUI();
@@ -192,12 +223,21 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
     // ── HUD ───────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Anchors the HUD to the player's left, at a fixed spot in world space
-    /// captured at session start so it doesn't follow head rotation jitter.
+    /// Places the HUD once at session start, at a fixed spot in world space so it
+    /// does not follow head jitter: above the teleprompter when one is shown,
+    /// otherwise to the player's left.
     /// </summary>
     void PositionHUD()
     {
         if (sessionHUD == null || centerEyeAnchor == null) return;
+
+        // with a teleprompter the timer sits just above it, where the eyes already are
+        if (teleprompter != null && teleprompter.TryGetTopEdge(out Vector3 edge, out Quaternion facing))
+        {
+            Vector3 above = StageReadyVR.Notes.HeldPose.StackAbove(edge, facing, hudGapAboveTeleprompter, HudHeight());
+            sessionHUD.transform.SetPositionAndRotation(above, facing);
+            return;
+        }
 
         Vector3 forward = centerEyeAnchor.forward;
         forward.y = 0f;
@@ -219,6 +259,13 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
         lookDir.y = 0f;
         if (lookDir.sqrMagnitude > 0.001f)
             sessionHUD.transform.rotation = Quaternion.LookRotation(lookDir);
+    }
+
+    // world height of the hud canvas, so it can be stacked without overlapping
+    float HudHeight()
+    {
+        var rect = sessionHUD.transform as RectTransform;
+        return rect != null ? rect.rect.height * rect.lossyScale.y : 0f;
     }
 
     void UpdateTimerUI()
@@ -253,14 +300,12 @@ public class SessionManager : MonoBehaviour, IDistractorMetricsSource
         if (speechAnalyzer != null) yield return speechAnalyzer.StopAnalysisGracefully();
         if (liveSpeechHud != null) liveSpeechHud.ShowFinal();
 
-        // audience reacts based on performance
-        if (audienceManager != null && headLogger != null)
-        {
-            var metrics = headLogger.ComputeMetrics();
-            audienceManager.OnSessionEnded(metrics.confidenceScore);
-        }
-
         feedbackController?.EndSessionAt(endedAt);
+        resultsInputFrom = Time.time + ResultsInputDelay;
+
+        // the audience reacts to the overall score
+        if (audienceManager != null && feedbackController != null && feedbackController.CurrentReport != null)
+            audienceManager.OnSessionEnded(Mathf.Clamp01(feedbackController.CurrentReport.scores.overall / 100f));
         // Only run the old AI-generated scores when explicitly using legacy mode.
         // Hybrid Option C uses ScoreCalculator and OpenAI coaching in FeedbackController.
         if (feedbackController != null && !feedbackController.UseHybridOpenAiCoaching)

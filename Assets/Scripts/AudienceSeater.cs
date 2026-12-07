@@ -8,6 +8,8 @@ public class AudienceSeater : MonoBehaviour
     public Transform speakerTarget;
     public RuntimeAnimatorController fallbackController;
     public int maxNPCs = 40;
+    [Tooltip("Seats nearest this point fill first; when empty the audience spreads over the whole room")]
+    public Transform seatOrigin;
     public float xOffset = 0f;
     public float yOffset = 0.3f;
     public float zOffset = 0f;
@@ -27,6 +29,27 @@ public class AudienceSeater : MonoBehaviour
     //    }
     //}
 
+    // nearest seats first when a speaker point is known, otherwise an even spread
+    List<int> PickSeats(List<Transform> seats)
+    {
+        int total = seats.Count;
+        int spawnCount = Mathf.Min(maxNPCs, total);
+        var picks = new List<int>();
+        if (spawnCount <= 0) return picks;
+
+        if (seatOrigin != null)
+        {
+            var distances = new List<float>(total);
+            Vector3 origin = seatOrigin.position;
+            foreach (Transform seat in seats) distances.Add(Vector3.Distance(seat.position, origin));
+            return StageReadyVR.Session.AudiencePlanner.ChooseSeats(distances, spawnCount);
+        }
+
+        float step = (float)total / spawnCount;
+        for (int i = 0; i < spawnCount; i++) picks.Add(Mathf.FloorToInt(i * step));
+        return picks;
+    }
+
     void SpawnAudience()
     {
         if (npcPrefabs.Length == 0 || chairParent == null) return;
@@ -45,14 +68,11 @@ public class AudienceSeater : MonoBehaviour
                 validSeats.Add(seat);
         }
 
-        int total = validSeats.Count;
-        int spawnCount = Mathf.Min(maxNPCs, total);
-        float step = (float)total / spawnCount;
+        List<int> picks = PickSeats(validSeats);
 
-        for (int i = 0; i < spawnCount; i++)
+        for (int i = 0; i < picks.Count; i++)
         {
-            int index = Mathf.FloorToInt(i * step);
-            Transform seat = validSeats[index];
+            Transform seat = validSeats[picks[i]];
 
             GameObject prefab = npcPrefabs[i % npcPrefabs.Length];
             Vector3 seatPos = seat.position + new Vector3(xOffset, yOffset, zOffset);

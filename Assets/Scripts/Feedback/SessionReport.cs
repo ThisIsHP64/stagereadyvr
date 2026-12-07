@@ -56,7 +56,8 @@ namespace StageReadyVR.Feedback
         public int fillerWordCount;
         public float averageWpm;
         public float wpmStdDev;             // pace consistency; lower is steadier
-        public float averageVolumeDb;       // mic RMS in dBFS, negative
+        public float averageVolumeDb;       // mic RMS in dBFS while speaking, negative
+        public float volumeStdDevDb;        // spread of speaking loudness; lower is steadier
         public int longPauseCount;          // pauses over PauseThreshold
         public float longestPauseSeconds;
 
@@ -64,12 +65,19 @@ namespace StageReadyVR.Feedback
         public float eyeContactRatio;       // 0..1, time facing audience
         public float gazeDriftCount;        // distinct look-away episodes
         public float headStability;         // 0..1, 1 = very still (jitter low)
+        public float meanHeadSpeedDegPerSec = -1f; // average head turning speed, drives composure; -1 when not measured
 
         // --- distractors (from SessionManager) ---
         public int distractorsFired;
         public int distractorsRecoveredQuickly;
 
         public string transcript = "";
+
+        // --- transcript ratings from the language model, -1 until rated or when not assessable ---
+        public int conceptualContinuityScore = -1;
+        public string conceptualContinuityNote = "";
+        public int curiosityClosureScore = -1;
+        public string curiosityClosureNote = "";
 
         // REQ-3 Hybrid: source labels prevent simulated values being presented as
         // measurements from a real VR presentation ("live", "manual_demo", "demo").
@@ -98,16 +106,20 @@ namespace StageReadyVR.Feedback
     }
 
     /// <summary>
-    /// Normalised 0..100 scores. Overall is a weighted blend of the sub-scores.
+    /// The poster scores, each 0..100 or -1 when it could not be measured. Overall is
+    /// the weighted blend of the available scores and stars its 1 to 5 level.
     /// </summary>
     [Serializable]
     public struct SessionScores
     {
         public float overall;
+        public int stars;
         public float pace;
         public float fillerControl;
-        public float eyeContact;
+        public float eyeContact;            // audience facing, by head direction
         public float volume;
-        public float composure;   // steadiness + distractor recovery
+        public float composure;
+        public float conceptualContinuity;  // ccs, rated by the language model
+        public float curiosityClosure;      // cci, rated by the language model
     }
 }

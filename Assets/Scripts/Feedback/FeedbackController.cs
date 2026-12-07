@@ -42,6 +42,7 @@ namespace StageReadyVR.Feedback
         private IDistractorMetricsSource Distractors => distractorSource as IDistractorMetricsSource;
 
         public SessionReport CurrentReport => _report;
+        public DashboardPanel Dashboard => dashboard;
         public bool UseHybridOpenAiCoaching => useHybridOpenAiCoaching;
         public void ShowReq3Status(SessionReport report)
         {
@@ -82,16 +83,18 @@ namespace StageReadyVR.Feedback
             _report.durationSeconds = Mathf.Max(0f, endedAt - _startTime);
 
             PullMetrics();
-            // Real presentations never substitute demo numbers.
+            // real presentations never substitute demo numbers; anything not measured is marked unavailable
             var live = speechSource as SpeechAnalyzer;
             if (live == null || !live.SpeechDataComplete || string.IsNullOrWhiteSpace(_report.transcript) || _report.totalWords <= 0)
             {
                 _report.hybridPaceSource = "unavailable";
                 _report.hybridFillerSource = "unavailable";
             }
-            if (_report.averageVolumeDb <= -79f || _report.averageVolumeDb >= 0f)
+            if (live == null || !live.HasVolumeData || _report.averageVolumeDb <= StageReadyVR.Scoring.PosterScoring.SpeechGateDb || _report.averageVolumeDb >= 0f)
             { _report.averageVolumeDb = -80f; _report.hybridVolumeSource = "unavailable"; }
-            if (Gaze == null) { _report.hybridAudienceFacingSource = "unavailable"; _report.hybridComposureSource = "unavailable"; }
+            var head = gazeSource as HeadMovementLogger;
+            if (Gaze == null || (head != null && !head.HasMetrics))
+            { _report.hybridAudienceFacingSource = "unavailable"; _report.hybridComposureSource = "unavailable"; }
             ScoreCalculator.Calculate(_report);
 
             if (persistJson) Persist(_report);
@@ -124,9 +127,10 @@ namespace StageReadyVR.Feedback
 
         private IEnumerator GetHybridOpenAiCoaching(SessionReport report)
         {
-            if (report.hybridPaceSource != "live" || report.hybridFillerSource != "live" || report.hybridAudienceFacingSource != "live")
+            // ccs and cci come from the transcript alone, so only missing speech data skips the request
+            if (report.hybridPaceSource != "live" || report.hybridFillerSource != "live")
             {
-                if (dashboard != null) dashboard.ShowCoaching(HybridOpenAIClient.Failure("Live speech or tracking was incomplete."));
+                if (dashboard != null) dashboard.ShowCoaching(HybridOpenAIClient.Failure("No transcript was captured, so AI coaching was skipped."));
                 Debug.LogWarning("[LiveSpeech] Incomplete live data; AI coaching skipped.");
                 yield break;
             }
@@ -153,8 +157,19 @@ namespace StageReadyVR.Feedback
                 report.coachingSummary = feedback.summary;
                 report.coachingStrengths = feedback.strengths;
                 report.coachingRecommendations = feedback.recommendations;
+
+                // the transcript ratings complete the seven poster scores, so the overall score is recomputed
+                report.conceptualContinuityScore = feedback.conceptualContinuity != null && feedback.conceptualContinuity.assessable
+                    ? Mathf.Clamp(feedback.conceptualContinuity.score, 0, 100) : -1;
+                report.conceptualContinuityNote = feedback.conceptualContinuity != null ? feedback.conceptualContinuity.evidence ?? "" : "";
+                report.curiosityClosureScore = feedback.curiosityClosure != null && feedback.curiosityClosure.assessable
+                    ? Mathf.Clamp(feedback.curiosityClosure.score, 0, 100) : -1;
+                report.curiosityClosureNote = feedback.curiosityClosure != null ? feedback.curiosityClosure.evidence ?? "" : "";
+                ScoreCalculator.Calculate(report);
+                if (dashboard != null && report == _report) dashboard.UpdateScores(report);
+
                 if (persistJson) Persist(report);
-                Debug.Log("[Hybrid REQ-3] OpenAI coaching completed. Overall Unity score: " + report.scores.overall);
+                Debug.Log("[Hybrid REQ-3] OpenAI coaching completed. Overall score: " + report.scores.overall + ", stars " + report.scores.stars);
             }
 
         }
@@ -168,6 +183,7 @@ namespace StageReadyVR.Feedback
                 _report.averageWpm = Speech.AverageWpm;
                 _report.wpmStdDev = Speech.WpmStdDev;
                 _report.averageVolumeDb = Speech.AverageVolumeDb;
+                _report.volumeStdDevDb = Speech.VolumeStdDevDb;
                 _report.longPauseCount = Speech.LongPauseCount;
                 _report.longestPauseSeconds = Speech.LongestPauseSeconds;
                 _report.transcript = Speech.Transcript;
@@ -177,6 +193,9 @@ namespace StageReadyVR.Feedback
                 _report.eyeContactRatio = Gaze.EyeContactRatio;
                 _report.gazeDriftCount = Gaze.GazeDriftCount;
                 _report.headStability = Gaze.HeadStability;
+                // json has no nan, and the report is sent as json, so an unmeasured speed is stored as -1
+                float speed = Gaze.MeanHeadSpeedDegPerSec;
+                _report.meanHeadSpeedDegPerSec = float.IsNaN(speed) || float.IsInfinity(speed) ? -1f : speed;
             }
             if (Distractors != null)
             {
@@ -207,8 +226,9 @@ namespace StageReadyVR.Feedback
                 environmentName = "Conference Hall",
                 durationSeconds = 240f,
                 totalWords = 520, fillerWordCount = 9, averageWpm = 148f, wpmStdDev = 22f,
-                averageVolumeDb = -20f, longPauseCount = 3, longestPauseSeconds = 4.2f,
-                eyeContactRatio = 0.72f, gazeDriftCount = 6, headStability = 0.81f,
+                averageVolumeDb = -20f, volumeStdDevDb = 4f, longPauseCount = 3, longestPauseSeconds = 4.2f,
+                eyeContactRatio = 0.72f, gazeDriftCount = 6, headStability = 0.81f, meanHeadSpeedDegPerSec = 18f,
+                conceptualContinuityScore = 78, curiosityClosureScore = 64,
                 distractorsFired = 2, distractorsRecoveredQuickly = 2
             };
             r.AddEvent(12f, EventKind.FillerWord, "um");

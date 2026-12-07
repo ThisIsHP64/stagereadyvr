@@ -39,7 +39,7 @@ namespace StageReadyVR.PerformanceScoring
             isScoring = true;
             bool mock = !useRealOpenAI;
             // Only for Editor testing: OS variable is not available by default in headset APK.
-            var key = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+            var key = StageReadyVR.Config.LocalSecrets.Default.Get(StageReadyVR.Config.LocalSecrets.OpenAi);
             IPerformanceScoringService service = mock
                 ? (IPerformanceScoringService)new MockPerformanceScoringService(simulateMockFailure)
                 : new OpenAIPerformanceScoringService(key);

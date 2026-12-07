@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
+using StageReadyVR.Config;
 using StageReadyVR.Feedback;
 namespace StageReadyVR.HybridScoring
 {
@@ -32,10 +33,10 @@ namespace StageReadyVR.HybridScoring
         public static UnityWebRequest CreateCoachingRequest(SessionReport report, out string error)
         {
             if (TryLoad(out var c, out error)) return Request(c, "/coaching", "POST", JsonUtility.ToJson(report));
-#if UNITY_EDITOR
-            if (!HasConfig) return HybridOpenAIClient.CreateRequest(report, Environment.GetEnvironmentVariable("OPENAI_API_KEY"), out error);
-#endif
-            return null;
+            if (HasConfig) return null;
+
+            // no relay: call openai directly with the key saved on this device
+            return HybridOpenAIClient.CreateRequest(report, LocalSecrets.Default.Get(LocalSecrets.OpenAi), out error);
         }
     }
 }

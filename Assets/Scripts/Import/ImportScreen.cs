@@ -1,19 +1,26 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
+using StageReadyVR.Config;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace StageReadyVR.Import
 {
     /// <summary>
-    /// The menu panel for importing files. Open and Close are the two methods
-    /// menu buttons call. The upload server runs only while this panel is
-    /// visible, because it starts in OnEnable and the controller stops it in
-    /// its own OnDisable.
+    /// The menu panel for importing files and choosing the session aids: projected
+    /// slides, plus either a teleprompter script or one held item (cards or a
+    /// script), never both, because both are driven by the left thumbstick. The upload server runs only while this panel is visible, because
+    /// it starts in OnEnable and the controller stops it in its own OnDisable.
     /// </summary>
     public class ImportScreen : MonoBehaviour
     {
-        const int MaxListed = 5;
+        // lines of the file list shown around the highlighted file
+        public const int ListWindow = 3;
+
+        // seconds a first delete press stays armed waiting for the confirming press
+        const float DeleteConfirmSeconds = 4f;
 
         [SerializeField] ImportController controller;
         [Tooltip("The panel to hide while this one is open and to restore on close")]
@@ -25,137 +32,267 @@ namespace StageReadyVR.Import
         [SerializeField] TMP_Text pinText;
         [SerializeField] TMP_Text statusText;
         [SerializeField] TMP_Text filesText;
-        [Tooltip("Shows which imported pdf is projected during sessions")]
         [SerializeField] TMP_Text presentationText;
-        [Tooltip("Shows which script or index cards are held during sessions")]
-        [SerializeField] TMP_Text notesText;
+        [SerializeField] TMP_Text teleprompterText;
+        [SerializeField] TMP_Text heldText;
+        [SerializeField] TMP_Text paceText;
+        [SerializeField] TMP_Text keysText;
 
-        /// <summary>Steps the projected deck through none and each imported pdf, for a menu button.</summary>
-        public void CyclePresentation()
+        [Header("Buttons")]
+        [SerializeField] Button deleteButton;
+
+        int selectedFile;
+        float deleteArmedUntil = -1f;
+
+        /// <summary>Raised after the panel closes, so a menu can refresh what it shows.</summary>
+        public event Action Closed;
+
+        public ImportController Controller => controller;
+
+        // ── slot pickers, one parameterless method per button ─────────
+
+        public void NextPresentation() => Step(SessionSlot.Presentation, 1);
+        public void PreviousPresentation() => Step(SessionSlot.Presentation, -1);
+        public void NextTeleprompter() => Step(SessionSlot.Teleprompter, 1);
+        public void PreviousTeleprompter() => Step(SessionSlot.Teleprompter, -1);
+        public void NextHeld() => Step(SessionSlot.Held, 1);
+        public void PreviousHeld() => Step(SessionSlot.Held, -1);
+
+        void Step(SessionSlot slot, int direction)
         {
             if (controller == null) return;
 
             ImportStore store = controller.Store;
-            ImportedFile current = store.GetActivePresentation();
-            string next = NextPresentationId(store.List(), current != null ? current.id : null);
+            ImportedFile current = store.GetActive(slot);
+            string next = StepId(store.List(), slot, current != null ? current.id : null, direction);
 
-            if (!store.SetActivePresentation(next))
-                SetText(statusText, "The presentation choice could not be saved. Try again.");
+            if (!store.SetActive(slot, next, out SessionSlot? cleared))
+                SetText(statusText, "That choice could not be saved. Try again.");
+            else if (cleared.HasValue)
+                SetText(statusText, ClearedMessage(cleared.Value));
             Refresh();
+        }
+
+        /// <summary>Why the other notes slot just emptied, since both use the same thumbstick.</summary>
+        public static string ClearedMessage(SessionSlot cleared)
+        {
+            string what = cleared == SessionSlot.Held ? "Held notes" : "Teleprompter";
+            return what + " cleared: the teleprompter and held notes can't be used together.";
         }
 
         /// <summary>
-        /// The id after currentId in the order none, then each presentation as listed,
-        /// then none again. Scripts are skipped. Null means none.
+        /// The id one step from currentId in the cycle none, then each file that fits the
+        /// slot as listed, then none again. Direction 1 steps forward, -1 back. Null means none.
         /// </summary>
-        public static string NextPresentationId(IReadOnlyList<ImportedFile> files, string currentId)
+        public static string StepId(IReadOnlyList<ImportedFile> files, SessionSlot slot, string currentId, int direction)
         {
-            var decks = new List<string>();
+            var ids = new List<string> { null };
             if (files != null)
             {
                 foreach (ImportedFile f in files)
-                {
-                    if (f != null && f.kind == ImportKind.Presentation) decks.Add(f.id);
-                }
+                    if (ImportStore.Accepts(slot, f)) ids.Add(f.id);
             }
-            if (decks.Count == 0) return null;
 
-            // an unknown current id behaves like none so the cycle restarts at the first deck
-            int at = string.IsNullOrEmpty(currentId) ? -1 : decks.IndexOf(currentId);
-            return at + 1 < decks.Count ? decks[at + 1] : null;
-        }
-
-        /// <summary>Steps the held notes through none and each imported script or card set, for a menu button.</summary>
-        public void CycleNotes()
-        {
-            if (controller == null) return;
-
-            ImportStore store = controller.Store;
-            ImportedFile current = store.GetActiveNotes();
-            string next = NextNotesId(store.List(), current != null ? current.id : null);
-
-            if (!store.SetActiveNotes(next))
-                SetText(statusText, "The notes choice could not be saved. Try again.");
-            Refresh();
-        }
-
-        /// <summary>
-        /// The id after currentId in the order none, then each script or card set as listed,
-        /// then none again. Presentations are skipped. Null means none.
-        /// </summary>
-        public static string NextNotesId(IReadOnlyList<ImportedFile> files, string currentId)
-        {
-            var notes = new List<string>();
-            if (files != null)
-            {
-                foreach (ImportedFile f in files)
-                {
-                    if (f != null && f.IsNotes) notes.Add(f.id);
-                }
-            }
-            if (notes.Count == 0) return null;
-
-            int at = string.IsNullOrEmpty(currentId) ? -1 : notes.IndexOf(currentId);
-            return at + 1 < notes.Count ? notes[at + 1] : null;
-        }
-
-        /// <summary>Switches text scripts between held pages and the teleprompter, for a menu button.</summary>
-        public void CycleScriptDisplay()
-        {
-            if (controller == null) return;
-
-            ImportStore store = controller.Store;
-            ScriptDisplay next = store.GetScriptDisplay() == ScriptDisplay.Held ? ScriptDisplay.Teleprompter : ScriptDisplay.Held;
-            if (!store.SetScriptDisplay(next) || !store.SetTeleprompterEnabled(next == ScriptDisplay.Teleprompter))
-                SetText(statusText, "The script style could not be saved. Try again.");
-            Refresh();
-        }
-
-        /// <summary>Explicit setup hook for a Teleprompter On/Off toggle.</summary>
-        public void SetTeleprompterEnabled(bool enabled)
-        {
-            if (controller == null) return;
-            ImportStore store = controller.Store;
-            bool saved = store.SetTeleprompterEnabled(enabled);
-            if (enabled) saved = saved && store.SetScriptDisplay(ScriptDisplay.Teleprompter);
-            if (!saved) SetText(statusText, "The teleprompter setting could not be saved. Try again.");
-            Refresh();
-        }
-
-        /// <summary>Explicit setup hook for a Slow/Medium/Fast pace selector.</summary>
-        public void SetTeleprompterPace(TeleprompterPace pace)
-        {
-            if (controller == null) return;
-            // A setup choice should take effect on the next session instead of
-            // being hidden by an older runtime speed saved in PlayerPrefs.
-            PlayerPrefs.DeleteKey("TeleprompterWpm");
-            PlayerPrefs.Save();
-            if (!controller.Store.SetTeleprompterPace(pace))
-                SetText(statusText, "The teleprompter pace could not be saved. Try again.");
-            Refresh();
+            // an unknown current id behaves like none so the cycle restarts
+            int at = string.IsNullOrEmpty(currentId) ? 0 : Math.Max(0, ids.IndexOf(currentId));
+            int count = ids.Count;
+            int next = ((at + Math.Sign(direction == 0 ? 1 : direction)) % count + count) % count;
+            return ids[next];
         }
 
         /// <summary>Cycles Slow, Medium, and Fast for a simple menu button.</summary>
         public void CycleTeleprompterPace()
         {
             if (controller == null) return;
-            TeleprompterPace current = controller.Store.GetTeleprompterPace();
-            TeleprompterPace next = (TeleprompterPace)(((int)current + 1) % 3);
-            SetTeleprompterPace(next);
+            TeleprompterPace next = (TeleprompterPace)(((int)controller.Store.GetTeleprompterPace() + 1) % 3);
+
+            // a setup choice should take effect on the next session instead of
+            // being hidden by an older runtime speed saved in PlayerPrefs
+            PlayerPrefs.DeleteKey("TeleprompterWpm");
+            PlayerPrefs.Save();
+            if (!controller.Store.SetTeleprompterPace(next))
+                SetText(statusText, "The teleprompter pace could not be saved. Try again.");
+            Refresh();
         }
 
-        public static string FormatNotes(ImportedFile active, ScriptDisplay display = ScriptDisplay.Held)
-        {
-            if (active == null) return "Notes: none";
+        // ── file list ─────────────────────────────────────────────────
 
-            string detail = KindLabel(active.kind);
-            if (active.kind == ImportKind.Script)
+        public void SelectNextFile() => MoveSelection(1);
+        public void SelectPreviousFile() => MoveSelection(-1);
+
+        void MoveSelection(int direction)
+        {
+            if (controller == null) return;
+            int count = controller.Store.List().Count;
+            if (count == 0) return;
+            selectedFile = ((selectedFile + direction) % count + count) % count;
+            DisarmDelete();
+            Refresh();
+        }
+
+        /// <summary>
+        /// Deletes the highlighted file on the second press. The first press only arms
+        /// it, because a stray ray click in vr must never remove a file on its own.
+        /// </summary>
+        public void DeleteSelectedFile()
+        {
+            if (controller == null) return;
+            IReadOnlyList<ImportedFile> files = controller.Store.List();
+            if (files.Count == 0) return;
+            selectedFile = Mathf.Clamp(selectedFile, 0, files.Count - 1);
+
+            if (Time.unscaledTime > deleteArmedUntil)
             {
-                // a pdf page is an image, so it cannot reflow into a scrolling teleprompter
-                if (display == ScriptDisplay.Teleprompter && active.IsPdf) detail += ", held: pdf scripts cannot scroll";
-                else detail += display == ScriptDisplay.Teleprompter ? ", teleprompter" : ", held";
+                deleteArmedUntil = Time.unscaledTime + DeleteConfirmSeconds;
+                SetDeleteLabel("Confirm delete");
+                SetText(statusText, "Press Confirm delete to remove " + files[selectedFile].displayName + " from the headset.");
+                return;
             }
-            return "Notes: " + active.displayName + " (" + detail + ")";
+
+            ImportedFile doomed = files[selectedFile];
+            DisarmDelete();
+            SetText(statusText, controller.Store.Delete(doomed.id)
+                ? "Deleted " + doomed.displayName + "."
+                : "That file could not be deleted. Try again.");
+            Refresh();
+        }
+
+        void DisarmDelete()
+        {
+            deleteArmedUntil = -1f;
+            SetDeleteLabel("Delete file");
+        }
+
+        void SetDeleteLabel(string label)
+        {
+            if (deleteButton == null) return;
+            TMP_Text text = deleteButton.GetComponentInChildren<TMP_Text>(true);
+            if (text != null) text.text = label;
+        }
+
+        // ── open and close ────────────────────────────────────────────
+
+        /// <summary>Shows this screen and hides the given panel, which is restored on close.</summary>
+        public void OpenFrom(GameObject returnTo)
+        {
+            if (returnTo != null) menuPanel = returnTo;
+            Open();
+        }
+
+        public void Open()
+        {
+            if (menuPanel != null) menuPanel.SetActive(false);
+            gameObject.SetActive(true);
+        }
+
+        public void Close()
+        {
+            if (controller != null) controller.EndImport();
+            DisarmDelete();
+            gameObject.SetActive(false);
+            if (menuPanel != null) menuPanel.SetActive(true);
+            Closed?.Invoke();
+        }
+
+        void OnEnable()
+        {
+            SetText(statusText, string.Empty);
+            DisarmDelete();
+            if (controller == null)
+            {
+                SetText(statusText, "Import is not available right now.");
+                return;
+            }
+
+            // subscribe first so a startup failure such as no Wi-Fi is not missed
+            controller.Imported += OnImported;
+            controller.Failed += OnFailed;
+            controller.KeysChanged += OnKeysChanged;
+            controller.BeginImport();
+            Refresh();
+        }
+
+        void OnDisable()
+        {
+            if (controller == null) return;
+            controller.Imported -= OnImported;
+            controller.Failed -= OnFailed;
+            controller.KeysChanged -= OnKeysChanged;
+        }
+
+        void Update()
+        {
+            // the armed delete quietly expires so a later single press is safe again
+            if (deleteArmedUntil > 0f && Time.unscaledTime > deleteArmedUntil) DisarmDelete();
+        }
+
+        void OnImported(ImportedFile file)
+        {
+            SetText(statusText, "Imported " + file.displayName + ".");
+            selectedFile = 0;
+            Refresh();
+        }
+
+        void OnFailed(string message)
+        {
+            SetText(statusText, message);
+            Refresh();
+        }
+
+        void OnKeysChanged()
+        {
+            SetText(statusText, "Api keys saved on the headset.");
+            Refresh();
+        }
+
+        void Refresh()
+        {
+            bool running = controller != null && controller.IsImporting;
+
+            if (instructionText != null) instructionText.gameObject.SetActive(running);
+            SetText(urlText, running ? controller.Url : string.Empty);
+            SetText(pinText, running ? "PIN " + controller.Pin : string.Empty);
+            SetText(keysText, FormatKeys(LocalSecrets.Default));
+            if (controller == null) return;
+
+            ImportStore store = controller.Store;
+            IReadOnlyList<ImportedFile> files = store.List();
+            selectedFile = files.Count == 0 ? 0 : Mathf.Clamp(selectedFile, 0, files.Count - 1);
+
+            SetText(filesText, FormatList(files, selectedFile, ListWindow));
+            SetText(presentationText, FormatSlot(SessionSlot.Presentation, store.GetActive(SessionSlot.Presentation)));
+            SetText(teleprompterText, FormatSlot(SessionSlot.Teleprompter, store.GetActive(SessionSlot.Teleprompter)));
+            SetText(heldText, FormatSlot(SessionSlot.Held, store.GetActive(SessionSlot.Held)));
+            SetText(paceText, "Teleprompter pace: " + store.GetTeleprompterPace());
+        }
+
+        // ── formatting, static so it can be tested without a scene ────
+
+        public static string SlotLabel(SessionSlot slot)
+        {
+            switch (slot)
+            {
+                case SessionSlot.Presentation: return "Slides";
+                case SessionSlot.Teleprompter: return "Teleprompter";
+                default: return "Held";
+            }
+        }
+
+        public static string FormatSlot(SessionSlot slot, ImportedFile active)
+        {
+            if (active == null) return SlotLabel(slot) + ": none";
+            string detail = slot == SessionSlot.Held ? " (" + KindLabel(active.kind) + ")" : string.Empty;
+            return SlotLabel(slot) + ": " + active.displayName + detail;
+        }
+
+        public static string FormatKeys(LocalSecrets secrets)
+        {
+            if (secrets == null) return string.Empty;
+            bool speech = secrets.Has(LocalSecrets.AssemblyAi);
+            bool coach = secrets.Has(LocalSecrets.OpenAi);
+            if (speech && coach) return "Api keys: ready";
+            return "Api keys missing: " + (speech ? "" : "AssemblyAI ") + (coach ? "" : "OpenAI ")
+                + "(add them on the upload page)";
         }
 
         /// <summary>Short user facing name for a kind, used in lists and labels.</summary>
@@ -169,97 +306,32 @@ namespace StageReadyVR.Import
             }
         }
 
-        public static string FormatPresentation(ImportedFile active)
-        {
-            return "Presentation: " + (active != null ? active.displayName : "none");
-        }
-
-        public void Open()
-        {
-            if (menuPanel != null) menuPanel.SetActive(false);
-            gameObject.SetActive(true);
-        }
-
-        public void Close()
-        {
-            if (controller != null) controller.EndImport();
-            gameObject.SetActive(false);
-            if (menuPanel != null) menuPanel.SetActive(true);
-        }
-
-        void OnEnable()
-        {
-            SetText(statusText, string.Empty);
-            if (controller == null)
-            {
-                SetText(statusText, "Import is not available right now.");
-                return;
-            }
-
-            // subscribe first so a startup failure such as no Wi-Fi is not missed
-            controller.Imported += OnImported;
-            controller.Failed += OnFailed;
-            controller.BeginImport();
-            Refresh();
-        }
-
-        void OnDisable()
-        {
-            if (controller == null) return;
-            controller.Imported -= OnImported;
-            controller.Failed -= OnFailed;
-        }
-
-        void OnImported(ImportedFile file)
-        {
-            SetText(statusText, "Imported " + file.displayName + ".");
-            Refresh();
-        }
-
-        void OnFailed(string message)
-        {
-            SetText(statusText, message);
-            Refresh();
-        }
-
-        void Refresh()
-        {
-            bool running = controller != null && controller.IsImporting;
-
-            if (instructionText != null) instructionText.gameObject.SetActive(running);
-            SetText(urlText, running ? controller.Url : string.Empty);
-            SetText(pinText, running ? "PIN " + controller.Pin : string.Empty);
-            SetText(filesText, controller != null ? FormatList(controller.Store.List(), MaxListed) : string.Empty);
-            SetText(presentationText, controller != null ? FormatPresentation(controller.Store.GetActivePresentation()) : string.Empty);
-            SetText(notesText, controller != null
-                ? FormatNotesWithSettings(controller.Store)
-                : string.Empty);
-        }
-
-        static string FormatNotesWithSettings(ImportStore store)
-        {
-            string notes = FormatNotes(store.GetActiveNotes(), store.GetScriptDisplay());
-            return notes + " | Teleprompter: " + (store.GetTeleprompterEnabled() ? "On" : "Off")
-                + " | Pace: " + store.GetTeleprompterPace();
-        }
-
-        /// <summary>Lists imports as one line each, newest first, with a note when more exist.</summary>
-        public static string FormatList(IReadOnlyList<ImportedFile> files, int max)
+        /// <summary>
+        /// Lists a window of imports around the highlighted one, newest first, marking
+        /// the highlighted line and noting how many sit above and below the window.
+        /// </summary>
+        public static string FormatList(IReadOnlyList<ImportedFile> files, int selected, int window)
         {
             if (files == null || files.Count == 0) return "No files imported yet.";
 
+            window = Math.Max(1, window);
+            selected = Mathf.Clamp(selected, 0, files.Count - 1);
+            int first = Mathf.Clamp(selected - window / 2, 0, Math.Max(0, files.Count - window));
+            int last = Math.Min(files.Count, first + window);
+
             var sb = new StringBuilder();
-            int shown = Mathf.Min(files.Count, max);
-            for (int i = 0; i < shown; i++)
+            if (first > 0) sb.Append(first).Append(" more above\n");
+            for (int i = first; i < last; i++)
             {
-                if (i > 0) sb.Append('\n');
+                if (i > first) sb.Append('\n');
                 ImportedFile f = files[i];
-                sb.Append(f.displayName).Append(" (")
+                sb.Append(i == selected ? "> " : "   ")
+                  .Append(f.displayName).Append(" (")
                   .Append(KindLabel(f.kind)).Append(", ")
                   .Append(f.IsPdf ? "pdf" : "txt").Append(", ")
                   .Append(FormatSize(f.sizeBytes)).Append(')');
             }
-            if (files.Count > shown) sb.Append("\n+").Append(files.Count - shown).Append(" more");
+            if (last < files.Count) sb.Append('\n').Append(files.Count - last).Append(" more below");
             return sb.ToString();
         }
 

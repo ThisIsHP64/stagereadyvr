@@ -233,7 +233,7 @@ namespace StageReadyVR.Import.Tests
         public void CardsStayHiddenUntilBeginThenSitLowInFront()
         {
             SaveResult cards = store.Save(Text("Hook\n\nPoint\n\nClose"), "cards.txt", ImportKind.IndexCards);
-            Assert.IsTrue(store.SetActiveNotes(cards.File.id));
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, cards.File.id));
 
             Invoke("Start");
             Assert.IsTrue(notes.HasNotes);
@@ -255,7 +255,7 @@ namespace StageReadyVR.Import.Tests
         public void CardsTurnBothWaysAndStopAtTheEnds()
         {
             SaveResult cards = store.Save(Text("Hook\n---\nPoint\n---\nClose"), "cards.txt", ImportKind.IndexCards);
-            store.SetActiveNotes(cards.File.id);
+            store.SetActive(SessionSlot.Held, cards.File.id);
             Invoke("Start");
 
             Assert.AreEqual(ImportKind.IndexCards, notes.Kind);
@@ -277,7 +277,7 @@ namespace StageReadyVR.Import.Tests
         public void AngleBracketsInNotesAreShownLiterally()
         {
             SaveResult cards = store.Save(Text("<size=500>Intro</size>"), "cards.txt", ImportKind.IndexCards);
-            store.SetActiveNotes(cards.File.id);
+            store.SetActive(SessionSlot.Held, cards.File.id);
             Invoke("Start");
 
             TMPro.TMP_Text body = null;
@@ -296,7 +296,7 @@ namespace StageReadyVR.Import.Tests
             var sb = new StringBuilder();
             for (int i = 0; i < 120; i++) sb.Append("This is sentence number ").Append(i).Append(" of a long practice speech. ");
             SaveResult script = store.Save(Text(sb.ToString()), "speech.txt", ImportKind.Script);
-            store.SetActiveNotes(script.File.id);
+            store.SetActive(SessionSlot.Held, script.File.id);
             Invoke("Start");
 
             Assert.AreEqual(ImportKind.Script, notes.Kind);
@@ -311,7 +311,7 @@ namespace StageReadyVR.Import.Tests
         {
             byte[] pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n<< /Type /Page >>\n<< /Type /Page >>\n%%EOF\n");
             SaveResult cards = store.Save(pdf, "cards.pdf", ImportKind.IndexCards);
-            store.SetActiveNotes(cards.File.id);
+            store.SetActive(SessionSlot.Held, cards.File.id);
             Invoke("Start");
 
             Assert.AreEqual(2, notes.PageCount);

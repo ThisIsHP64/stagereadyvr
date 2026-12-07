@@ -56,33 +56,69 @@ namespace StageReadyVR.Import.Tests
         }
 
         [Test]
-        public void EmptyListSaysSo()
+        public void CloseRaisesClosedForTheMenuToRefresh()
         {
-            Assert.AreEqual("No files imported yet.", ImportScreen.FormatList(new List<ImportedFile>(), 5));
-            Assert.AreEqual("No files imported yet.", ImportScreen.FormatList(null, 5));
+            int closed = 0;
+            screen.Closed += () => closed++;
+            screen.Open();
+            screen.Close();
+            Assert.AreEqual(1, closed);
         }
 
         [Test]
-        public void ListShowsKindAndSizeInGivenOrder()
+        public void OpenFromRemembersWhichPanelToRestore()
+        {
+            var review = new GameObject("review");
+            try
+            {
+                screen.OpenFrom(review);
+                Assert.IsFalse(review.activeSelf);
+                screen.Close();
+                Assert.IsTrue(review.activeSelf);
+            }
+            finally
+            {
+                Object.DestroyImmediate(review);
+            }
+        }
+
+        [Test]
+        public void EmptyListSaysSo()
+        {
+            Assert.AreEqual("No files imported yet.", ImportScreen.FormatList(new List<ImportedFile>(), 0, 3));
+            Assert.AreEqual("No files imported yet.", ImportScreen.FormatList(null, 0, 3));
+        }
+
+        [Test]
+        public void ListShowsKindAndSizeAndMarksTheSelection()
         {
             var list = new List<ImportedFile>
             {
                 File("deck.pdf", ImportKind.Presentation, 2 * 1024 * 1024),
                 File("talk.txt", ImportKind.Script, 300)
             };
-            Assert.AreEqual("deck.pdf (slides, pdf, 2.0 MB)\ntalk.txt (script, txt, 300 B)", ImportScreen.FormatList(list, 5));
+            Assert.AreEqual("   deck.pdf (slides, pdf, 2.0 MB)\n> talk.txt (script, txt, 300 B)", ImportScreen.FormatList(list, 1, 3));
         }
 
         [Test]
-        public void ListIsCappedWithAMoreNote()
+        public void ListWindowFollowsTheSelectionWithNotesAboveAndBelow()
         {
             var list = new List<ImportedFile>();
             for (int i = 0; i < 7; i++) list.Add(File("f" + i + ".txt", ImportKind.Script, 10));
 
-            string text = ImportScreen.FormatList(list, 5);
-            StringAssert.Contains("f4.txt", text);
-            StringAssert.DoesNotContain("f5.txt", text);
-            StringAssert.EndsWith("+2 more", text);
+            string top = ImportScreen.FormatList(list, 0, 3);
+            StringAssert.StartsWith("> f0.txt", top);
+            StringAssert.EndsWith("4 more below", top);
+
+            string middle = ImportScreen.FormatList(list, 3, 3);
+            StringAssert.StartsWith("2 more above", middle);
+            StringAssert.Contains("> f3.txt", middle);
+            StringAssert.DoesNotContain("f1.txt", middle);
+            StringAssert.EndsWith("2 more below", middle);
+
+            string bottom = ImportScreen.FormatList(list, 6, 3);
+            StringAssert.Contains("> f6.txt", bottom);
+            StringAssert.DoesNotContain("more below", bottom);
         }
 
         [TestCase(0L, "0 B")]
@@ -96,7 +132,7 @@ namespace StageReadyVR.Import.Tests
         }
 
         [Test]
-        public void PresentationCycleGoesNoneThenEachDeckThenNone()
+        public void PresentationStepGoesNoneThenEachDeckThenNoneAndBack()
         {
             var list = new List<ImportedFile>
             {
@@ -104,46 +140,43 @@ namespace StageReadyVR.Import.Tests
                 File("talk.txt", ImportKind.Script, 1),
                 File("b.pdf", ImportKind.Presentation, 1)
             };
-            Assert.AreEqual("a.pdf", ImportScreen.NextPresentationId(list, null));
-            Assert.AreEqual("b.pdf", ImportScreen.NextPresentationId(list, "a.pdf"));
-            Assert.IsNull(ImportScreen.NextPresentationId(list, "b.pdf"));
+            Assert.AreEqual("a.pdf", ImportScreen.StepId(list, SessionSlot.Presentation, null, 1));
+            Assert.AreEqual("b.pdf", ImportScreen.StepId(list, SessionSlot.Presentation, "a.pdf", 1));
+            Assert.IsNull(ImportScreen.StepId(list, SessionSlot.Presentation, "b.pdf", 1));
+            Assert.AreEqual("b.pdf", ImportScreen.StepId(list, SessionSlot.Presentation, null, -1));
+            Assert.IsNull(ImportScreen.StepId(list, SessionSlot.Presentation, "a.pdf", -1));
         }
 
         [Test]
-        public void PresentationCycleWithNoDecksStaysNone()
+        public void StepWithNothingFittingStaysNone()
         {
-            var list = new List<ImportedFile> { File("talk.txt", ImportKind.Script, 1) };
-            Assert.IsNull(ImportScreen.NextPresentationId(list, null));
-            Assert.IsNull(ImportScreen.NextPresentationId(null, null));
+            var list = new List<ImportedFile> { File("deck.pdf", ImportKind.Presentation, 1) };
+            Assert.IsNull(ImportScreen.StepId(list, SessionSlot.Held, null, 1));
+            Assert.IsNull(ImportScreen.StepId(null, SessionSlot.Teleprompter, null, -1));
         }
 
         [Test]
-        public void PresentationCycleRestartsFromUnknownId()
+        public void StepRestartsFromUnknownId()
         {
             var list = new List<ImportedFile> { File("a.pdf", ImportKind.Presentation, 1) };
-            Assert.AreEqual("a.pdf", ImportScreen.NextPresentationId(list, "deleted"));
+            Assert.AreEqual("a.pdf", ImportScreen.StepId(list, SessionSlot.Presentation, "deleted", 1));
         }
 
         [Test]
-        public void PresentationLabelNamesDeckOrNone()
-        {
-            Assert.AreEqual("Presentation: none", ImportScreen.FormatPresentation(null));
-            Assert.AreEqual("Presentation: deck.pdf", ImportScreen.FormatPresentation(File("deck.pdf", ImportKind.Presentation, 1)));
-        }
-    
-        [Test]
-        public void ListNamesIndexCardsAndPdfScripts()
+        public void TeleprompterStepSkipsCardsAndPdfScripts()
         {
             var list = new List<ImportedFile>
             {
-                File("cards.txt", ImportKind.IndexCards, 2048),
-                File("speech.pdf", ImportKind.Script, 10)
+                File("cards.txt", ImportKind.IndexCards, 1),
+                File("talk.pdf", ImportKind.Script, 1),
+                File("talk.txt", ImportKind.Script, 1)
             };
-            Assert.AreEqual("cards.txt (cards, txt, 2 KB)\nspeech.pdf (script, pdf, 10 B)", ImportScreen.FormatList(list, 5));
+            Assert.AreEqual("talk.txt", ImportScreen.StepId(list, SessionSlot.Teleprompter, null, 1));
+            Assert.IsNull(ImportScreen.StepId(list, SessionSlot.Teleprompter, "talk.txt", 1));
         }
 
         [Test]
-        public void NotesCycleGoesNoneThenEachScriptOrCardSetThenNone()
+        public void HeldStepOffersCardsAndEveryScript()
         {
             var list = new List<ImportedFile>
             {
@@ -151,38 +184,27 @@ namespace StageReadyVR.Import.Tests
                 File("deck.pdf", ImportKind.Presentation, 1),
                 File("talk.pdf", ImportKind.Script, 1)
             };
-            Assert.AreEqual("cards.txt", ImportScreen.NextNotesId(list, null));
-            Assert.AreEqual("talk.pdf", ImportScreen.NextNotesId(list, "cards.txt"));
-            Assert.IsNull(ImportScreen.NextNotesId(list, "talk.pdf"));
-            Assert.AreEqual("cards.txt", ImportScreen.NextNotesId(list, "deleted"));
+            Assert.AreEqual("cards.txt", ImportScreen.StepId(list, SessionSlot.Held, null, 1));
+            Assert.AreEqual("talk.pdf", ImportScreen.StepId(list, SessionSlot.Held, "cards.txt", 1));
+            Assert.IsNull(ImportScreen.StepId(list, SessionSlot.Held, "talk.pdf", 1));
         }
 
         [Test]
-        public void NotesCycleWithOnlyDecksStaysNone()
+        public void SlotLabelsNameTheFileOrNone()
         {
-            var list = new List<ImportedFile> { File("deck.pdf", ImportKind.Presentation, 1) };
-            Assert.IsNull(ImportScreen.NextNotesId(list, null));
-            Assert.IsNull(ImportScreen.NextNotesId(null, null));
+            Assert.AreEqual("Slides: none", ImportScreen.FormatSlot(SessionSlot.Presentation, null));
+            Assert.AreEqual("Slides: deck.pdf", ImportScreen.FormatSlot(SessionSlot.Presentation, File("deck.pdf", ImportKind.Presentation, 1)));
+            Assert.AreEqual("Teleprompter: talk.txt", ImportScreen.FormatSlot(SessionSlot.Teleprompter, File("talk.txt", ImportKind.Script, 1)));
+            Assert.AreEqual("Held: cards.txt (cards)", ImportScreen.FormatSlot(SessionSlot.Held, File("cards.txt", ImportKind.IndexCards, 1)));
         }
 
         [Test]
-        public void NotesLabelNamesTheNotesAndTheirKind()
+        public void ClearedNotesAreExplained()
         {
-            Assert.AreEqual("Notes: none", ImportScreen.FormatNotes(null));
-            Assert.AreEqual("Notes: cards.txt (cards)", ImportScreen.FormatNotes(File("cards.txt", ImportKind.IndexCards, 1)));
-        }
-
-        [Test]
-        public void NotesLabelShowsTheScriptStyle()
-        {
-            ImportedFile text = File("talk.txt", ImportKind.Script, 1);
-            ImportedFile pdf = File("talk.pdf", ImportKind.Script, 1);
-            ImportedFile cards = File("cards.txt", ImportKind.IndexCards, 1);
-
-            Assert.AreEqual("Notes: talk.txt (script, held)", ImportScreen.FormatNotes(text, ScriptDisplay.Held));
-            Assert.AreEqual("Notes: talk.txt (script, teleprompter)", ImportScreen.FormatNotes(text, ScriptDisplay.Teleprompter));
-            Assert.AreEqual("Notes: talk.pdf (script, held: pdf scripts cannot scroll)", ImportScreen.FormatNotes(pdf, ScriptDisplay.Teleprompter));
-            Assert.AreEqual("Notes: cards.txt (cards)", ImportScreen.FormatNotes(cards, ScriptDisplay.Teleprompter));
+            StringAssert.StartsWith("Held notes cleared", ImportScreen.ClearedMessage(SessionSlot.Held));
+            StringAssert.StartsWith("Teleprompter cleared", ImportScreen.ClearedMessage(SessionSlot.Teleprompter));
+            foreach (SessionSlot slot in new[] { SessionSlot.Held, SessionSlot.Teleprompter })
+                Assert.IsFalse(ImportScreen.ClearedMessage(slot).IndexOfAny(new[] { '\u2014', '\u2013' }) >= 0, "no dashes in ui strings");
         }
     }
 }

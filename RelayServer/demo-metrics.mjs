@@ -37,11 +37,14 @@ if(live){
 }
 const coaching=extractCoaching(response);
 const output=toUnityCoaching(coaching);
-console.log('\nSTAGEREADYVR TRANSCRIPT-ONLY '+(live?'REAL OPENAI RESULT':'MOCK PREVIEW — NOT ACTUAL AI SCORING'));
+console.log('\nSTAGEREADYVR TRANSCRIPT-ONLY '+(live?'REAL OPENAI RESULT':'MOCK PREVIEW, NOT ACTUAL AI SCORING'));
 console.log('Sample words:',words,'| sample characters:',transcript.length);
 console.log('\n'+output.summary+'\n');
+for(const [label,m] of [['CCS (Conceptual Continuity)',output.conceptualContinuity],['CCI (Curiosity Closure)',output.curiosityClosure]])
+  console.log(label+': '+(m.assessable?m.score+'/100':'N/A')+'\n  '+m.evidence+'\n  Try: '+m.suggestion);
+console.log();
 console.log('Strengths:');output.strengths.forEach(s=>console.log('  • '+s));
-console.log('\nRecommendations (the existing Unity dashboard will display these):');
+console.log('\nRecommendations:');
 output.recommendations.forEach(s=>console.log('  • '+s));
 console.log('\nNOTE: CCS/CCI are qualitative AI estimates, NOT validated comprehension measurements.');
 console.log('No headset tracking or Unity delivery scores were evaluated in this sample test.');

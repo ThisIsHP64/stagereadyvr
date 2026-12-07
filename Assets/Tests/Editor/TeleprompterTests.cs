@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using NUnit.Framework;
@@ -149,45 +150,49 @@ namespace StageReadyVR.Import.Tests
             return sb.ToString();
         }
 
-        void Choose(byte[] data, string name, ImportKind kind, ScriptDisplay display)
+        // chooses a file for the given slots, then lets both displays load
+        void Choose(byte[] data, string name, ImportKind kind, params SessionSlot[] slots)
         {
             SaveResult r = store.Save(data, name, kind);
             Assert.IsTrue(r.Success, r.Message);
-            Assert.IsTrue(store.SetActiveNotes(r.File.id));
-            Assert.IsTrue(store.SetScriptDisplay(display));
+            foreach (SessionSlot slot in slots) store.SetActive(slot, r.File.id);
             Call(prompter, "Start");
             Call(held, "Start");
         }
 
         [Test]
-        public void TextScriptInTeleprompterStyleGoesToTheTeleprompterOnly()
+        public void TeleprompterScriptGoesToTheTeleprompterOnly()
         {
-            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
             Assert.IsTrue(prompter.HasScript);
-            Assert.IsFalse(held.HasNotes, "held notes must step aside for the teleprompter");
+            Assert.IsFalse(held.HasNotes);
         }
 
         [Test]
-        public void HeldStyleLeavesTheTeleprompterInert()
+        public void HeldScriptLeavesTheTeleprompterInert()
         {
-            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, ScriptDisplay.Held);
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Held);
             Assert.IsFalse(prompter.HasScript);
             Assert.IsTrue(held.HasNotes);
         }
 
         [Test]
-        public void CardsAndPdfScriptsStayHeldEvenInTeleprompterStyle()
+        public void ChoosingAScriptPutsAwayHeldCards()
         {
-            Choose(Text("a\n\nb"), "cards.txt", ImportKind.IndexCards, ScriptDisplay.Teleprompter);
-            Assert.IsFalse(prompter.HasScript);
-            Assert.IsTrue(held.HasNotes);
+            // the two share the left stick, so the menu keeps only the later choice
+            SaveResult cards = store.Save(Text("a\n\nb"), "cards.txt", ImportKind.IndexCards);
+            Assert.IsTrue(store.SetActive(SessionSlot.Held, cards.File.id));
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
+
+            Assert.IsTrue(prompter.HasScript);
+            Assert.IsFalse(held.HasNotes);
         }
 
         [Test]
-        public void PdfScriptFallsBackToHeldPages()
+        public void PdfScriptCannotScrollButCanBeHeld()
         {
             byte[] pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n<< /Type /Page >>\n%%EOF\n");
-            Choose(pdf, "talk.pdf", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(pdf, "talk.pdf", ImportKind.Script, SessionSlot.Teleprompter, SessionSlot.Held);
             Assert.IsFalse(prompter.HasScript);
             Assert.IsTrue(held.HasNotes);
         }
@@ -195,7 +200,7 @@ namespace StageReadyVR.Import.Tests
         [Test]
         public void HiddenUntilBeginThenFixedAheadAtEyeLevel()
         {
-            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
             Assert.IsFalse(prompter.IsShown);
 
             prompter.Begin(head.transform);
@@ -215,9 +220,53 @@ namespace StageReadyVR.Import.Tests
         }
 
         [Test]
+        public void TopEdgeIsReportedOnlyWhileShown()
+        {
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
+            Assert.IsFalse(prompter.TryGetTopEdge(out _, out _), "no edge before the session places it");
+
+            prompter.Begin(head.transform);
+            Assert.IsTrue(prompter.TryGetTopEdge(out Vector3 edge, out Quaternion rotation));
+
+            // panel centre is 1.55 m high and 0.55 m tall, so the top edge is a half height above it
+            Assert.AreEqual(1.55f + 0.275f, edge.y, 0.01f);
+            Assert.AreEqual(1.8f, edge.z, 0.01f);
+            Assert.AreEqual(0f, edge.x, 0.01f);
+            Assert.AreEqual(0f, Quaternion.Angle(rotation, go.transform.Find("TeleprompterCanvas").rotation), 0.01f);
+
+            prompter.Hide();
+            Assert.IsFalse(prompter.TryGetTopEdge(out _, out _), "no edge once hidden");
+        }
+
+        [Test]
+        public void ScriptTextIsFortyMillimetres()
+        {
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
+            var text = go.transform.Find("TeleprompterCanvas").GetComponentsInChildren<TMPro.TMP_Text>(true)
+                .First(t => t.name == "Script");
+            Assert.AreEqual(40f, text.fontSize, 0.01f);
+        }
+
+        [Test]
+        public void StackAboveSitsOnTopFacingTheSameWay()
+        {
+            Quaternion facing = Quaternion.Euler(0f, 30f, 0f);
+            Vector3 edge = new Vector3(1f, 1.8f, 2f);
+            Vector3 centre = HeldPose.StackAbove(edge, facing, 0.03f, 0.18f);
+            Assert.AreEqual(1.8f + 0.03f + 0.09f, centre.y, 1e-4f);
+            Assert.AreEqual(edge.x, centre.x, 1e-4f);
+            Assert.AreEqual(edge.z, centre.z, 1e-4f);
+
+            // a tilted panel stacks along its own up, and negative inputs never sink it into the panel
+            Vector3 tilted = HeldPose.StackAbove(edge, Quaternion.Euler(-20f, 0f, 0f), 0.03f, 0.18f);
+            Assert.AreEqual(0.12f, Vector3.Distance(edge, tilted), 1e-4f);
+            Assert.AreEqual(edge, HeldPose.StackAbove(edge, facing, -1f, -1f));
+        }
+
+        [Test]
         public void ScrollsOnlyWhileNotHaltedOrPaused()
         {
-            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
             prompter.Begin(head.transform);
 
             Call(prompter, "Step", 2f);
@@ -241,7 +290,7 @@ namespace StageReadyVR.Import.Tests
         [Test]
         public void SpeedAndNudgeControlsWork()
         {
-            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(Text(LongSpeech()), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
             Assert.AreEqual(TeleprompterScroll.DefaultWpm, prompter.Wpm);
 
             prompter.Faster();
@@ -259,7 +308,7 @@ namespace StageReadyVR.Import.Tests
         [Test]
         public void ScriptTextIsShownLiterally()
         {
-            Choose(Text("<b>Opening</b> line"), "talk.txt", ImportKind.Script, ScriptDisplay.Teleprompter);
+            Choose(Text("<b>Opening</b> line"), "talk.txt", ImportKind.Script, SessionSlot.Teleprompter);
             TMPro.TMP_Text script = go.transform.Find("TeleprompterCanvas/Panel/Viewport/Script").GetComponent<TMPro.TMP_Text>();
             Assert.IsFalse(script.richText);
             Assert.AreEqual("<b>Opening</b> line", script.text);

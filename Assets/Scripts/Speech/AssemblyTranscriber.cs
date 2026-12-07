@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
+using StageReadyVR.Config;
 using StageReadyVR.HybridScoring;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine.Android;
@@ -85,18 +86,10 @@ public class AssemblyTranscriber : SpeechTranscriber
         }
         else
         {
-#if UNITY_EDITOR
+            // a relay file that exists but is invalid is a setup mistake worth surfacing, not silently bypassing
             if (LiveSessionRelay.HasConfig) { Fail(r, configError); startup = null; yield break; }
-            key = Environment.GetEnvironmentVariable("ASSEMBLYAI_API_KEY");
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                var asset = Resources.Load<TextAsset>("assemblyai_key");
-                key = asset == null ? null : asset.text.Trim();
-            }
-            if (string.IsNullOrWhiteSpace(key)) { Fail(r, "AssemblyAI key not configured"); startup = null; yield break; }
-#else
-            Fail(r, configError); startup = null; yield break;
-#endif
+            key = LocalSecrets.Default.Get(LocalSecrets.AssemblyAi);
+            if (string.IsNullOrWhiteSpace(key)) { Fail(r, "AssemblyAI key not set. Add it from the Import Files page."); startup = null; yield break; }
         }
         r.Work = Network(r, key, token);
         float deadline = Time.realtimeSinceStartup + 15f;

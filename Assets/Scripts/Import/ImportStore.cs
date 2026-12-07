@@ -26,20 +26,36 @@ namespace StageReadyVR.Import
     [Serializable]
     internal sealed class ImportIndex
     {
+        // 2 introduced separate teleprompter and held slots; older indexes read as 0
+        public const int CurrentVersion = 2;
+        public int version;
+
         public List<ImportedFile> files = new List<ImportedFile>();
 
         // empty means no deck is projected; JsonUtility writes null strings as empty
         public string activePresentationId = string.Empty;
 
-        // empty means nothing is held during sessions; older indexes simply lack the field
-        public string activeNotesId = string.Empty;
+        // empty means no script scrolls on the teleprompter
+        public string activeTeleprompterId = string.Empty;
 
-        // a ScriptDisplay value; zero keeps older indexes on held pages
-        public int scriptDisplay;
+        // empty means nothing is held in the hand during sessions
+        public string activeHeldId = string.Empty;
 
         // -1 means this setting was not written by an older index.
-        public int teleprompterEnabled = -1;
         public int teleprompterPace = -1;
+
+        // read only to migrate version 0 and 1 indexes, which shared one notes slot
+        public string activeNotesId = string.Empty;
+        public int scriptDisplay;
+        public int teleprompterEnabled = -1;
+    }
+
+    /// <summary>Which session aid a file is chosen for.</summary>
+    public enum SessionSlot
+    {
+        Presentation,   // pdf slides projected behind the speaker
+        Teleprompter,   // a text script scrolling at eye level
+        Held            // index cards or a script held at chest height
     }
 
     /// <summary>
@@ -101,7 +117,7 @@ namespace StageReadyVR.Import
 
                     ImportIndex index = LoadIndex();
                     index.files.Add(entry);
-                    WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
+                    WriteIndex(index);
 
                     return SaveResult.Ok(entry);
                 }
@@ -185,12 +201,33 @@ namespace StageReadyVR.Import
             return Path.Combine(root, entry.storedFileName);
         }
 
-        /// <summary>
-        /// Chooses the deck projected during sessions. Null or empty clears it.
-        /// Returns false when the id is not an existing presentation or the index cannot be written.
-        /// </summary>
-        public bool SetActivePresentation(string id)
+        /// <summary>True when the file may fill the slot: slides need a pdf deck, the teleprompter a text script, held notes any script or cards.</summary>
+        public static bool Accepts(SessionSlot slot, ImportedFile file)
         {
+            if (file == null) return false;
+            switch (slot)
+            {
+                case SessionSlot.Presentation: return file.kind == ImportKind.Presentation;
+                case SessionSlot.Teleprompter: return file.kind == ImportKind.Script && !file.IsPdf;
+                case SessionSlot.Held: return file.IsNotes;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// Chooses the file for a session slot. Null or empty clears it.
+        /// Returns false when the file cannot fill that slot or the index cannot be written.
+        /// </summary>
+        public bool SetActive(SessionSlot slot, string id) => SetActive(slot, id, out _);
+
+        /// <summary>
+        /// Chooses the file for a session slot, as above. The teleprompter and held notes
+        /// share the left stick, so choosing one clears the other; clearedSlot names the
+        /// slot that was cleared, or is null when nothing else changed.
+        /// </summary>
+        public bool SetActive(SessionSlot slot, string id, out SessionSlot? clearedSlot)
+        {
+            clearedSlot = null;
             lock (gate)
             {
                 ImportIndex index = LoadIndex();
@@ -199,134 +236,59 @@ namespace StageReadyVR.Import
                 if (!string.IsNullOrEmpty(id))
                 {
                     ImportedFile entry = index.files.Find(f => f.id == id);
-                    if (entry == null || entry.kind != ImportKind.Presentation) return false;
+                    if (!Accepts(slot, entry)) return false;
                     if (!File.Exists(Path.Combine(root, entry.storedFileName))) return false;
                     next = id;
                 }
 
-                index.activePresentationId = next;
-                try
+                bool choosing = !string.IsNullOrEmpty(next);
+                SessionSlot? cleared = null;
+                switch (slot)
                 {
-                    Directory.CreateDirectory(root);
-                    WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
-                    return true;
+                    case SessionSlot.Presentation: index.activePresentationId = next; break;
+                    case SessionSlot.Teleprompter:
+                        index.activeTeleprompterId = next;
+                        if (choosing && !string.IsNullOrEmpty(index.activeHeldId)) { index.activeHeldId = string.Empty; cleared = SessionSlot.Held; }
+                        break;
+                    case SessionSlot.Held:
+                        index.activeHeldId = next;
+                        if (choosing && !string.IsNullOrEmpty(index.activeTeleprompterId)) { index.activeTeleprompterId = string.Empty; cleared = SessionSlot.Teleprompter; }
+                        break;
+                    default: return false;
                 }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                {
-                    Debug.LogWarning("[ImportStore] selecting presentation failed: " + e.Message);
-                    return false;
-                }
+                if (!SaveIndex(index, "selecting " + slot)) return false;
+                clearedSlot = cleared;
+                return true;
             }
         }
 
-        /// <summary>The deck chosen for sessions, or null when none is chosen or its file is gone.</summary>
-        public ImportedFile GetActivePresentation()
+        /// <summary>The file chosen for a slot, or null when none is chosen, its file is gone, or it no longer fits.</summary>
+        public ImportedFile GetActive(SessionSlot slot)
         {
             string id;
-            lock (gate) id = LoadIndex().activePresentationId;
+            lock (gate)
+            {
+                ImportIndex index = LoadIndex();
+                switch (slot)
+                {
+                    case SessionSlot.Presentation: id = index.activePresentationId; break;
+                    case SessionSlot.Teleprompter: id = index.activeTeleprompterId; break;
+                    case SessionSlot.Held: id = index.activeHeldId; break;
+                    default: return null;
+                }
+            }
             if (string.IsNullOrEmpty(id)) return null;
 
             // the lookup only returns entries whose file exists, so a stale id reads as none
             ImportedFile entry = Get(id);
-            return entry != null && entry.kind == ImportKind.Presentation ? entry : null;
+            return Accepts(slot, entry) ? entry : null;
         }
 
-        /// <summary>
-        /// Chooses the script or index cards held during sessions. Null or empty clears it.
-        /// Returns false when the id is not existing notes or the index cannot be written.
-        /// </summary>
-        public bool SetActiveNotes(string id)
-        {
-            lock (gate)
-            {
-                ImportIndex index = LoadIndex();
-                string next = string.Empty;
+        /// <summary>Chooses the deck projected during sessions. Null or empty clears it.</summary>
+        public bool SetActivePresentation(string id) => SetActive(SessionSlot.Presentation, id);
 
-                if (!string.IsNullOrEmpty(id))
-                {
-                    ImportedFile entry = index.files.Find(f => f.id == id);
-                    if (entry == null || !entry.IsNotes) return false;
-                    if (!File.Exists(Path.Combine(root, entry.storedFileName))) return false;
-                    next = id;
-                }
-
-                index.activeNotesId = next;
-                try
-                {
-                    Directory.CreateDirectory(root);
-                    WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
-                    return true;
-                }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                {
-                    Debug.LogWarning("[ImportStore] selecting notes failed: " + e.Message);
-                    return false;
-                }
-            }
-        }
-
-        /// <summary>The notes chosen for sessions, or null when none are chosen or the file is gone.</summary>
-        public ImportedFile GetActiveNotes()
-        {
-            string id;
-            lock (gate) id = LoadIndex().activeNotesId;
-            if (string.IsNullOrEmpty(id)) return null;
-
-            ImportedFile entry = Get(id);
-            return entry != null && entry.IsNotes ? entry : null;
-        }
-
-        /// <summary>How text scripts are shown. Unknown stored values read as held pages.</summary>
-        public ScriptDisplay GetScriptDisplay()
-        {
-            int raw;
-            lock (gate) raw = LoadIndex().scriptDisplay;
-            return Enum.IsDefined(typeof(ScriptDisplay), raw) ? (ScriptDisplay)raw : ScriptDisplay.Held;
-        }
-
-        /// <summary>Saves how text scripts are shown. Returns false when the index cannot be written.</summary>
-        public bool SetScriptDisplay(ScriptDisplay display)
-        {
-            if (!Enum.IsDefined(typeof(ScriptDisplay), display)) return false;
-
-            lock (gate)
-            {
-                ImportIndex index = LoadIndex();
-                index.scriptDisplay = (int)display;
-                try
-                {
-                    Directory.CreateDirectory(root);
-                    WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
-                    return true;
-                }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                {
-                    Debug.LogWarning("[ImportStore] saving script display failed: " + e.Message);
-                    return false;
-                }
-            }
-        }
-
-        /// <summary>Whether a selected text script should appear as a teleprompter.</summary>
-        public bool GetTeleprompterEnabled()
-        {
-            int raw;
-            lock (gate) raw = LoadIndex().teleprompterEnabled;
-
-            // Preserve the behavior of older imports: choosing Teleprompter means on.
-            return raw < 0 ? GetScriptDisplay() == ScriptDisplay.Teleprompter : raw != 0;
-        }
-
-        /// <summary>Saves the teleprompter on/off setup choice.</summary>
-        public bool SetTeleprompterEnabled(bool enabled)
-        {
-            lock (gate)
-            {
-                ImportIndex index = LoadIndex();
-                index.teleprompterEnabled = enabled ? 1 : 0;
-                return SaveIndex(index, "saving teleprompter setting");
-            }
-        }
+        /// <summary>The deck chosen for sessions, or null when none is chosen or its file is gone.</summary>
+        public ImportedFile GetActivePresentation() => GetActive(SessionSlot.Presentation);
 
         /// <summary>Reads the named setup pace, defaulting to Medium for older imports.</summary>
         public TeleprompterPace GetTeleprompterPace()
@@ -362,11 +324,12 @@ namespace StageReadyVR.Import
                 string path = Path.Combine(root, index.files[at].storedFileName);
                 index.files.RemoveAt(at);
                 if (index.activePresentationId == id) index.activePresentationId = string.Empty;
-                if (index.activeNotesId == id) index.activeNotesId = string.Empty;
+                if (index.activeTeleprompterId == id) index.activeTeleprompterId = string.Empty;
+                if (index.activeHeldId == id) index.activeHeldId = string.Empty;
 
                 try
                 {
-                    WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
+                    WriteIndex(index);
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
@@ -401,18 +364,23 @@ namespace StageReadyVR.Import
                     if (sane) index.files.Add(entry);
                 }
 
-                // only keep an id that still names a surviving entry
-                string active = loaded.activePresentationId;
-                if (!string.IsNullOrEmpty(active) && index.files.Exists(f => f.id == active))
-                    index.activePresentationId = active;
-
-                index.scriptDisplay = loaded.scriptDisplay;
-                index.teleprompterEnabled = loaded.teleprompterEnabled;
+                // only keep ids that still name a surviving entry
+                index.activePresentationId = Surviving(index, loaded.activePresentationId);
                 index.teleprompterPace = loaded.teleprompterPace;
 
-                string notes = loaded.activeNotesId;
-                if (!string.IsNullOrEmpty(notes) && index.files.Exists(f => f.id == notes))
-                    index.activeNotesId = notes;
+                if (loaded.version >= 2)
+                {
+                    index.activeTeleprompterId = Surviving(index, loaded.activeTeleprompterId);
+                    index.activeHeldId = Surviving(index, loaded.activeHeldId);
+                }
+                else
+                {
+                    MigrateSharedNotesSlot(index, loaded);
+                }
+
+                // an index saved before the two became exclusive may hold both; the teleprompter
+                // already had the stick then, so it is the one kept
+                if (!string.IsNullOrEmpty(index.activeTeleprompterId)) index.activeHeldId = string.Empty;
             }
             catch (Exception e)
             {
@@ -421,12 +389,43 @@ namespace StageReadyVR.Import
             return index;
         }
 
+        static string Surviving(ImportIndex index, string id)
+        {
+            return !string.IsNullOrEmpty(id) && index.files.Exists(f => f.id == id) ? id : string.Empty;
+        }
+
+        // older indexes kept one notes slot plus a held or teleprompter switch; the choice
+        // moves to the slot it was shown in so an update never changes what a user sees
+        static void MigrateSharedNotesSlot(ImportIndex index, ImportIndex loaded)
+        {
+            string notes = Surviving(index, loaded.activeNotesId);
+            if (string.IsNullOrEmpty(notes)) return;
+
+            ImportedFile entry = index.files.Find(f => f.id == notes);
+            bool teleprompterChosen = loaded.teleprompterEnabled < 0
+                ? loaded.scriptDisplay == 1
+                : loaded.teleprompterEnabled != 0 && loaded.scriptDisplay == 1;
+
+            if (teleprompterChosen && Accepts(SessionSlot.Teleprompter, entry)) index.activeTeleprompterId = notes;
+            else if (Accepts(SessionSlot.Held, entry)) index.activeHeldId = notes;
+        }
+
+        // every write stores the current layout, so a migrated index is never migrated twice
+        void WriteIndex(ImportIndex index)
+        {
+            index.version = ImportIndex.CurrentVersion;
+            index.activeNotesId = string.Empty;
+            index.scriptDisplay = 0;
+            index.teleprompterEnabled = -1;
+            WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
+        }
+
         bool SaveIndex(ImportIndex index, string operation)
         {
             try
             {
                 Directory.CreateDirectory(root);
-                WriteReplacing(IndexPath, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(index)));
+                WriteIndex(index);
                 return true;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)

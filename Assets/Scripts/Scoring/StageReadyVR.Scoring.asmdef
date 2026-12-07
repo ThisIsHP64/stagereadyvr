@@ -1,0 +1,14 @@
+{
+    "name": "StageReadyVR.Scoring",
+    "rootNamespace": "StageReadyVR.Scoring",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

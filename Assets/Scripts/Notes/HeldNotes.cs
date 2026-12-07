@@ -197,11 +197,8 @@ namespace StageReadyVR.Notes
             loaded = true;
 
             ImportStore store = storeOverride ?? ImportStore.CreateDefault();
-            ImportedFile active = store.GetActiveNotes();
+            ImportedFile active = store.GetActive(SessionSlot.Held);
             if (active == null) return;
-
-            // a text script set to the teleprompter is shown there instead
-            if (store.GetTeleprompterEnabled() && Teleprompter.ShowsOnTeleprompter(active, store.GetScriptDisplay())) return;
 
             kind = active.kind;
             HasNotes = true;

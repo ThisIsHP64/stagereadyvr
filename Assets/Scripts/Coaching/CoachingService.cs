@@ -18,6 +18,20 @@ namespace StageReadyVR.Coaching
         public string summary;
         public bool ok;          // false if the call failed
         public string error;     // populated when ok == false
+
+        // transcript ratings (ccs and cci); absent or not assessable when assessable is false
+        public TranscriptMetric conceptualContinuity;
+        public TranscriptMetric curiosityClosure;
+    }
+
+    /// <summary>A 0 to 100 transcript rating from the language model with its one line reason.</summary>
+    [System.Serializable]
+    public class TranscriptMetric
+    {
+        public int score;
+        public bool assessable;
+        public string evidence;
+        public string suggestion;
     }
 
     /// <summary>
@@ -79,7 +93,6 @@ namespace StageReadyVR.Coaching
                     yield break;
                 }
                 Debug.Log($"[Timing] CoachingResponse rtt={Time.realtimeSinceStartup - t0:F2}s chars={req.downloadHandler.text.Length}");
-                Debug.Log("[CoachingService] Raw response:\n" + req.downloadHandler.text);
                 CoachingFeedback parsed = ParseResponse(req.downloadHandler.text);
                 onComplete?.Invoke(parsed);
             }
@@ -113,7 +126,7 @@ namespace StageReadyVR.Coaching
                 "Structure your response as: a 'summary' of 1-3 short sentences, then " +
                 "'strengths' as 2-3 brief bullet points (one line each, under 18 words), " +
                 "then 'recommendations' as 2-3 brief bullet points (one line each, under 18 words). " +
-                "Each bullet must cite a specific metric or quote. Be concise — this displays on a VR screen.";
+                "Each bullet must cite a specific metric or quote. Be concise, this displays on a VR screen.";
 
             string userContent =
                 "Here is the session data:\\n" + EscapeForJson(sessionJson);

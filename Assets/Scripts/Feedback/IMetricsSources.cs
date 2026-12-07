@@ -12,6 +12,7 @@ namespace StageReadyVR.Feedback
         float AverageWpm { get; }
         float WpmStdDev { get; }
         float AverageVolumeDb { get; }
+        float VolumeStdDevDb { get; }
         int LongPauseCount { get; }
         float LongestPauseSeconds { get; }
         string Transcript { get; }
@@ -22,6 +23,7 @@ namespace StageReadyVR.Feedback
         float EyeContactRatio { get; }   // 0..1
         float GazeDriftCount { get; }
         float HeadStability { get; }     // 0..1
+        float MeanHeadSpeedDegPerSec { get; }
     }
 
     public interface IDistractorMetricsSource

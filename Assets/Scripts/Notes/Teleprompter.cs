@@ -28,8 +28,8 @@ namespace StageReadyVR.Notes
         [Header("Size")]
         [Tooltip("Panel size in metres")]
         [SerializeField] Vector2 panelSize = new Vector2(1.1f, 0.55f);
-        [Tooltip("Text size in millimetres; about 32 reads comfortably at 1.8 m")]
-        [SerializeField] float fontSize = 32f;
+        [Tooltip("Text size in millimetres; about 40 reads comfortably at 1.8 m")]
+        [SerializeField] float fontSize = 40f;
 
         [Header("Control")]
         [SerializeField] int nudgeLines = 3;
@@ -94,6 +94,23 @@ namespace StageReadyVR.Notes
             Pose p = HeldPose.Ahead(head.position, head.forward, head.up, distance, verticalOffset);
             canvas.transform.SetPositionAndRotation(p.position, p.rotation);
             canvas.gameObject.SetActive(true);
+        }
+
+        /// <summary>The centre of the panel's top edge and the panel's rotation, while it is shown.</summary>
+        public bool TryGetTopEdge(out Vector3 position, out Quaternion rotation)
+        {
+            if (!IsShown)
+            {
+                position = Vector3.zero;
+                rotation = Quaternion.identity;
+                return false;
+            }
+            Transform t = canvas.transform;
+            rotation = t.rotation;
+            // world height comes from the canvas scale so a scaled parent still lands on the real edge
+            float height = panelSize.y * UnitsPerMetre * t.lossyScale.y;
+            position = t.position + rotation * Vector3.up * (height * 0.5f);
+            return true;
         }
 
         public void Hide()
@@ -169,8 +186,8 @@ namespace StageReadyVR.Notes
             loaded = true;
 
             ImportStore store = storeOverride ?? ImportStore.CreateDefault();
-            ImportedFile active = store.GetActiveNotes();
-            if (!store.GetTeleprompterEnabled() || !ShowsOnTeleprompter(active, store.GetScriptDisplay())) return;
+            ImportedFile active = store.GetActive(SessionSlot.Teleprompter);
+            if (active == null) return;
 
             HasScript = true;
             BuildCanvas();
@@ -190,12 +207,6 @@ namespace StageReadyVR.Notes
             {
                 canvas.gameObject.SetActive(false);
             }
-        }
-
-        /// <summary>Only text scripts scroll; cards and pdf pages stay held.</summary>
-        public static bool ShowsOnTeleprompter(ImportedFile notes, ScriptDisplay display)
-        {
-            return notes != null && notes.kind == ImportKind.Script && !notes.IsPdf && display == ScriptDisplay.Teleprompter;
         }
 
         void LayOut(string text, ImportStore store)

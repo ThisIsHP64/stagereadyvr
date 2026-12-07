@@ -1,108 +1,85 @@
+using StageReadyVR.Scoring;
 using UnityEngine;
 
 namespace StageReadyVR.Feedback
 {
     /// <summary>
-    /// Turns raw SessionReport metrics into normalised 0..100 scores.
-    /// All thresholds are public so they can be tuned per environment or
-    /// per study condition without touching the math. Defaults are based on
-    /// common public-speaking guidance (≈130-160 wpm ideal, <1 filler/min good).
+    /// Turns a finished SessionReport into the seven poster scores, the overall score
+    /// and the 1 to 5 star level. The formulas live in PosterScoring; this class only
+    /// decides which measurements are trustworthy enough to score. A score that could
+    /// not be measured is stored as -1 and left out of the overall score.
     /// </summary>
     public static class ScoreCalculator
     {
-        // --- tunable targets ---
-        public const float IdealWpmLow = 130f;
-        public const float IdealWpmHigh = 160f;
-        public const float MaxWpmDeviation = 60f;   // wpm away from band => score 0
-        public const float MaxFillersPerMin = 12f;   // at/above this => score 0
-        public const float MaxPauseStdDev = 40f;    // wpm jitter for pace consistency
-        public const float TargetVolumeDb = -18f;   // comfortable speaking RMS
-        public const float VolumeToleranceDb = 12f;
+        public const float Unavailable = -1f;
 
-        // --- weights for overall (sum = 1) ---
-        public const float WPace = 0.20f;
-        public const float WFiller = 0.25f;
-        public const float WEye = 0.25f;
+        // weights for the overall score; missing metrics share their weight with the rest
+        public const float WPace = 0.15f;
+        public const float WFiller = 0.15f;
+        public const float WFacing = 0.15f;
         public const float WVolume = 0.10f;
-        public const float WComposure = 0.20f;
-
-
-        // Volume readings at or below this are treated as "unavailable"
-        // (mic volume sampling disabled), so volume is excluded from overall.
-        public const float VolumeUnavailableDb = -79f;
+        public const float WComposure = 0.15f;
+        public const float WContinuity = 0.15f;
+        public const float WCuriosity = 0.15f;
 
         public static SessionScores Calculate(SessionReport r)
         {
-            bool volumeAvailable = r.averageVolumeDb > VolumeUnavailableDb;
+            bool speech = r.hybridPaceSource != "unavailable";
+            bool fillers = r.hybridFillerSource != "unavailable";
+            bool gaze = r.hybridAudienceFacingSource != "unavailable";
+            bool head = r.hybridComposureSource != "unavailable" && r.meanHeadSpeedDegPerSec >= 0f;
+            bool volume = r.hybridVolumeSource != "unavailable" && !float.IsNaN(r.averageVolumeDb) && r.averageVolumeDb > PosterScoring.SpeechGateDb;
+
+            float pace = speech ? PosterScoring.Pace(r.averageWpm, r.wpmStdDev) : float.NaN;
+            float filler = fillers ? PosterScoring.FillerControl(r.fillerWordCount, r.totalWords) : float.NaN;
+            float facing = gaze ? Mathf.Clamp01(r.eyeContactRatio) * 100f : float.NaN;
+            float vol = volume ? PosterScoring.Volume(r.averageVolumeDb, r.volumeStdDevDb) : float.NaN;
+            float composure = head ? PosterScoring.Composure(r.meanHeadSpeedDegPerSec) : float.NaN;
+            float ccs = r.conceptualContinuityScore >= 0 ? Mathf.Clamp(r.conceptualContinuityScore, 0, 100) : float.NaN;
+            float cci = r.curiosityClosureScore >= 0 ? Mathf.Clamp(r.curiosityClosureScore, 0, 100) : float.NaN;
+
+            float overall = PosterScoring.Overall(new[]
+            {
+                new WeightedScore(pace, WPace),
+                new WeightedScore(filler, WFiller),
+                new WeightedScore(facing, WFacing),
+                new WeightedScore(vol, WVolume),
+                new WeightedScore(composure, WComposure),
+                new WeightedScore(ccs, WContinuity),
+                new WeightedScore(cci, WCuriosity)
+            });
 
             var s = new SessionScores
             {
-                pace = PaceScore(r),
-                fillerControl = FillerScore(r),
-                eyeContact = Mathf.Clamp01(r.eyeContactRatio) * 100f,
-                volume = volumeAvailable ? VolumeScore(r) : 0f,
-                composure = ComposureScore(r)
+                pace = Stored(pace),
+                fillerControl = Stored(filler),
+                eyeContact = Stored(facing),
+                volume = Stored(vol),
+                composure = Stored(composure),
+                conceptualContinuity = Stored(ccs),
+                curiosityClosure = Stored(cci),
+                overall = float.IsNaN(overall) ? 0f : Mathf.Round(overall),
+                stars = PosterScoring.Stars(overall)
             };
-
-            // Sum weighted scores; drop volume's weight when unavailable and
-            // renormalize so the overall isn't penalized for a disabled metric.
-            float wVolume = volumeAvailable ? WVolume : 0f;
-            float totalWeight = WPace + WFiller + WEye + wVolume + WComposure;
-
-            s.overall = (
-                s.pace * WPace +
-                s.fillerControl * WFiller +
-                s.eyeContact * WEye +
-                s.volume * wVolume +
-                s.composure * WComposure
-            ) / totalWeight;
-
-            s.overall = Mathf.Round(s.overall);
             r.scores = s;
             return s;
         }
 
-        static float PaceScore(SessionReport r)
-        {
-            // distance from the ideal band, then a consistency penalty
-            float dist = 0f;
-            if (r.averageWpm < IdealWpmLow) dist = IdealWpmLow - r.averageWpm;
-            else if (r.averageWpm > IdealWpmHigh) dist = r.averageWpm - IdealWpmHigh;
+        public static bool IsAvailable(float score) => score >= 0f;
 
-            float bandScore = Mathf.Clamp01(1f - dist / MaxWpmDeviation);
-            float consistency = Mathf.Clamp01(1f - r.wpmStdDev / MaxPauseStdDev);
-            return Mathf.Lerp(bandScore, bandScore * consistency, 0.5f) * 100f;
+        static float Stored(float score) => float.IsNaN(score) ? Unavailable : Mathf.Round(score);
+
+        /// <summary>Short label for the star level, used by the dashboard and editor tools.</summary>
+        public static string Grade(float overall)
+        {
+            int stars = PosterScoring.Stars(overall);
+            return "Level " + stars + " of 5";
         }
 
-        static float FillerScore(SessionReport r)
+        public static string StarsText(int stars)
         {
-            float minutes = Mathf.Max(r.durationSeconds / 60f, 0.01f);
-            float perMin = r.fillerWordCount / minutes;
-            return Mathf.Clamp01(1f - perMin / MaxFillersPerMin) * 100f;
-        }
-
-        static float VolumeScore(SessionReport r)
-        {
-            float off = Mathf.Abs(r.averageVolumeDb - TargetVolumeDb);
-            return Mathf.Clamp01(1f - off / VolumeToleranceDb) * 100f;
-        }
-
-        static float ComposureScore(SessionReport r)
-        {
-            float stability = Mathf.Clamp01(r.headStability) * 100f;
-            if (r.distractorsFired <= 0) return stability;
-
-            float recovery = (float)r.distractorsRecoveredQuickly / r.distractorsFired;
-            return Mathf.Lerp(stability, stability * Mathf.Clamp01(recovery), 0.4f);
-        }
-
-        public static string Grade(float score)
-        {
-            if (score >= 85) return "Excellent";
-            if (score >= 70) return "Strong";
-            if (score >= 55) return "Developing";
-            if (score >= 40) return "Needs work";
-            return "Keep practicing";
+            stars = Mathf.Clamp(stars, PosterScoring.MinStars, PosterScoring.MaxStars);
+            return "Level " + stars + " of 5";
         }
     }
 }

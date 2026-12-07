@@ -118,6 +118,19 @@ namespace StageReadyVR.Notes
             return new Pose(position, Quaternion.LookRotation(facing, Vector3.up));
         }
 
+        /// <summary>
+        /// The centre of a panel stacked on top of another, sharing its rotation, so a
+        /// small readout such as the session timer sits just above the teleprompter.
+        /// </summary>
+        /// <param name="topEdge">Centre of the lower panel's top edge.</param>
+        /// <param name="rotation">The lower panel's rotation.</param>
+        /// <param name="gap">Metres of space between the two panels.</param>
+        /// <param name="height">Height in metres of the panel being stacked.</param>
+        public static Vector3 StackAbove(Vector3 topEdge, Quaternion rotation, float gap, float height)
+        {
+            return topEdge + rotation * Vector3.up * (Mathf.Max(0f, gap) + Mathf.Max(0f, height) * 0.5f);
+        }
+
         // frame rate independent exponential smoothing; zero time constant snaps
         static float Ease(float dt, float seconds)
         {

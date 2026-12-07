@@ -23,21 +23,32 @@ test('existing live report retains Unity delivery scores and uses transcript ana
   assert.equal(JSON.parse(p.input).scores.overall,70);
   assert.match(p.instructions,/never change or recalculate them/);
 });
-test('coaching scores appear in the existing Unity summary and recommendations',()=>{
+test('transcript metrics are typed fields and the coaching text is left alone',()=>{
   const x=toUnityCoaching(fixture);
-  assert.match(x.summary,/CCS \(Conceptual Continuity\): 76\/100/);
-  assert.match(x.summary,/CCI \(Curiosity Closure\): 58\/100/);
-  assert.equal(x.recommendations.length,3);
+  assert.equal(x.summary,fixture.summary);
+  assert.deepEqual(x.recommendations,fixture.recommendations);
+  assert.deepEqual(Object.keys(x.conceptualContinuity).sort(),['assessable','evidence','score','suggestion']);
   assert.equal(x.conceptualContinuity.score,76);
+  assert.equal(x.conceptualContinuity.assessable,true);
   assert.equal(x.curiosityClosure.score,58);
   assert.equal(x.strengths.length,2);
 });
-test('unassessable CCI is N/A; out-of-range scores never appear',()=>{
-  let x=toUnityCoaching({...fixture,curiosityClosure:{score:null,evidence:'No assessable speaker-raised questions/promises',suggestion:'No CCI change needed'}});
-  assert.match(x.summary,/CCI \(Curiosity Closure\): N\/A/);
-  assert.equal(x.recommendations.length,2);
+test('unassessable or out-of-range metrics are sent as not assessable with score -1',()=>{
+  let x=toUnityCoaching({...fixture,curiosityClosure:{score:null,evidence:'No assessable speaker-raised questions',suggestion:'No CCI change needed'}});
+  assert.equal(x.curiosityClosure.assessable,false);
+  assert.equal(x.curiosityClosure.score,-1);
   x=toUnityCoaching({...fixture,conceptualContinuity:{score:999,evidence:'bad',suggestion:'bad'}});
-  assert.ok(!x.summary.includes('999'));
+  assert.equal(x.conceptualContinuity.assessable,false);
+  assert.equal(x.conceptualContinuity.score,-1);
+  x=toUnityCoaching({...fixture,conceptualContinuity:undefined});
+  assert.equal(x.conceptualContinuity.assessable,false);
+});
+test('unavailable delivery scores (-1) are accepted and sent as null',()=>{
+  const report={...good,hybridComposureSource:'unavailable',scores:{...good.scores,composure:-1,volume:-1}};
+  const d=JSON.parse(requestBody(report).input);
+  assert.equal(d.scores.composure,null);
+  assert.equal(d.composureAvailable,false);
+  assert.throws(()=>requestBody({...good,scores:{...good.scores,pace:-5}}));
 });
 test('server returns valid original Unity response envelope plus advanced metrics',async()=>{
   const fetcher=async (url,opts)=>({ok:true,json:async()=>({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(fixture)}]}]})});
@@ -51,8 +62,8 @@ test('server returns valid original Unity response envelope plus advanced metric
     assert.equal(response.transcriptMetrics.conceptualContinuity.score,76);
     assert.equal(response.transcriptMetrics.curiosityClosure.score,58);
     const parsed=extractCoaching(response);
-    assert.match(parsed.summary,/CCS.*76\/100/s);
-    assert.match(parsed.summary,/CCI.*58\/100/s);
-    assert.ok(parsed.recommendations.some(t=>t.startsWith('CCS:')));
+    assert.equal(parsed.conceptualContinuity.score,76);
+    assert.equal(parsed.curiosityClosure.assessable,true);
+    assert.equal(parsed.summary,fixture.summary);
   }finally{await new Promise(r=>server.close(r));}
 });

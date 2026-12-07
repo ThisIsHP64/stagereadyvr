@@ -5027,6 +5027,7 @@ GameObject:
   m_Component:
   - component: {fileID: 228185692}
   - component: {fileID: 228185691}
+  - component: {fileID: 228185693}
   m_Layer: 0
   m_Name: AudienceManager
   m_TagString: Untagged
@@ -5051,6 +5052,7 @@ MonoBehaviour:
   mixedDistractingRatio: 0.4
   npcTag: AudienceNPC
   autoFindPrePlaced: 1
+  meshLibrary: {fileID: 11400000, guid: f82063b47d2ec8d5d8f16c1a914e7144, type: 2}
 --- !u!4 &228185692
 Transform:
   m_ObjectHideFlags: 0
@@ -5066,6 +5068,22 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &228185693
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 228185690}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 71b4fcb5a02a694529b15d61f01c7b27, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  speakerPoint: {fileID: 1686481371}
+  extraSeats: {fileID: 0}
+  seater: {fileID: 946780667}
+  npcTag: AudienceNPC
 --- !u!1001 &235102486
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -5555,7 +5573,7 @@ MonoBehaviour:
   lateLatching: 0
   latelatchingDebug: 0
   bodyTracking: 0
-  foveationLevel: -1
+  foveationLevel: 1
   adaptiveResolution: 0
   eyeFoveationLevel: -1
   foveatedRenderingMode: 0
@@ -5621,7 +5639,7 @@ Transform:
   m_GameObject: {fileID: 243361953}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0.19, y: -3.42, z: -2.723}
+  m_LocalPosition: {x: 0.19, y: -4.3891706, z: -2.723}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -12174,8 +12192,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   centerEyeAnchor: {fileID: 479989137}
+  speech: {fileID: 0}
   sampleRate: 0.1
-  gazeAudienceThreshold: 45
+  audienceTag: AudienceNPC
   lookDownThreshold: -15
 --- !u!4 &497903987
 Transform:
@@ -23949,6 +23968,7 @@ MonoBehaviour:
   speakerTarget: {fileID: 1396421768}
   fallbackController: {fileID: 9100000, guid: a841a2505217b164c9fd197c53c32595, type: 2}
   maxNPCs: 45
+  seatOrigin: {fileID: 0}
   xOffset: -0.2
   yOffset: 0
   zOffset: 0.2
@@ -34299,21 +34319,6 @@ MonoBehaviour:
   volumeSampleRate: 0.1
   wpmWindowSeconds: 10
   pauseThreshold: 2.5
-  fillerWords:
-  - um
-  - uh
-  - er
-  - ah
-  - like
-  - you know
-  - so
-  - actually
-  - basically
-  - literally
-  - right
-  - okay
-  - well
-  - hmm
 --- !u!4 &1454300265
 Transform:
   m_ObjectHideFlags: 0
@@ -40716,6 +40721,53 @@ Transform:
     type: 3}
   m_PrefabInstance: {fileID: 1681009079}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1686481369
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1686481371}
+  - component: {fileID: 1686481370}
+  m_Layer: 0
+  m_Name: SpeakerSpawn
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1686481370
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1686481369}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 14e0aa091db7248daa71336918863c32, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  rig: {fileID: 243361957}
+  head: {fileID: 479989137}
+  trackingTimeout: 1.5
+--- !u!4 &1686481371
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1686481369}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: -0.011167386, z: -0, w: 0.99993765}
+  m_LocalPosition: {x: 0.19, y: -4.3891706, z: -2.723}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &1691653454
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -47460,7 +47512,7 @@ MonoBehaviour:
   distance: 1.8
   verticalOffset: -0.05
   panelSize: {x: 1.1, y: 0.55}
-  fontSize: 32
+  fontSize: 40
   nudgeLines: 3
   speedStep: 10
   panelColor: {r: 0.04, g: 0.05, b: 0.08, a: 0.94}
@@ -49034,6 +49086,7 @@ MonoBehaviour:
   hudLeftOffset: 0.5
   hudForwardOffset: 1.2
   hudVerticalOffset: -0.25
+  hudGapAboveTeleprompter: 0.03
   sessionDuration: 0
   countdownStartDelay: 1.5
   audienceManager: {fileID: 228185691}
@@ -49051,6 +49104,37 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 10.876074, y: -1.4381888, z: -4.983515}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &2024239738
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 2024239739}
+  m_Layer: 0
+  m_Name: SlideScreenAnchor
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &2024239739
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2024239738}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0.99993765, z: 0, w: 0.011167387}
+  m_LocalPosition: {x: 0.24657343, y: -2.3891706, z: -5.2555017}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -49213,7 +49297,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 71a2c9b24a73475bb49d860fef6b3451, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  anchor: {fileID: 0}
+  anchor: {fileID: 2024239739}
   distanceBehind: 2.5
   heightAboveHead: 0.35
   maxSlideWidth: 3.2
@@ -53309,3 +53393,5 @@ SceneRoots:
   - {fileID: 243361957}
   - {fileID: 2043182070}
   - {fileID: 1960352305}
+  - {fileID: 1686481371}
+  - {fileID: 2024239739}

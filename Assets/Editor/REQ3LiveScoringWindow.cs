@@ -35,7 +35,7 @@ public sealed class REQ3LiveScoringWindow : EditorWindow
 
     private void OnGUI()
     {
-        EditorGUILayout.LabelField("REQ-3 — Real GPT-6 Luna scoring", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField("REQ-3: Real GPT-6 Luna scoring", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox("Paste an OpenAI API key for this Editor test. It is never committed or added to your APK. A production headset build needs a backend relay.", MessageType.Info);
         key = EditorGUILayout.PasswordField("OpenAI API key", key);
         EditorGUILayout.Space(6);
@@ -77,10 +77,10 @@ public sealed class REQ3LiveScoringWindow : EditorWindow
     private void RunLive()
     {
         string suppliedKey = string.IsNullOrWhiteSpace(key)
-            ? Environment.GetEnvironmentVariable("OPENAI_API_KEY") : key;
+            ? StageReadyVR.Config.LocalSecrets.Default.Get(StageReadyVR.Config.LocalSecrets.OpenAi) : key;
         if (string.IsNullOrWhiteSpace(suppliedKey))
         {
-            status = "Enter an API key or set the OPENAI_API_KEY environment variable.";
+            status = "Enter an API key or save one in StageReadyVR > API Keys.";
             Debug.LogWarning("[REQ-3] Missing OpenAI API key.");
             Repaint();
             return;

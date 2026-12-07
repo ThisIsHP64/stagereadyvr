@@ -3,7 +3,8 @@
     "rootNamespace": "StageReadyVR.Import",
     "references": [
         "Unity.TextMeshPro",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "StageReadyVR.Config"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
